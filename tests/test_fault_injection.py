@@ -187,7 +187,7 @@ esac
         # reinstalls the previously proven guard and keeps the transaction
         # retryable instead of leaving a half-owned table behind.
         self.assertEqual(self.stock.read_bytes(), previous)
-        self.assertEqual((self.t / "nft").read_bytes(), guard)
+        self.assertEqual((self.t / "nft").read_bytes(), previous_nft)
         self.assertEqual((self.t / "run/guard").read_bytes(), previous_run_guard)
         self.assertFalse((self.t / "run/identity_fault").exists())
         self.assert_transient_state_clean()
@@ -275,7 +275,8 @@ esac
 """
     
     def test_guard_snapshot_and_restore_failure_stays_unconfirmed(self):
-        previous, guard = self.changing_apply()
+        previous, _ = self.changing_apply()
+        previous_nft = (self.t / "nft").read_bytes()
         previous_run_guard = (self.t / "run/guard").read_bytes()
         previous_run_live = (self.t / "run/guard.live").read_bytes()
         foreign_rules = b"900: from all lookup 90\n"
