@@ -31,7 +31,7 @@ def _ucode_function(source: str, name: str) -> str:
 def _shell_function(source: str, name: str) -> str:
     """Return a shell function through the next top-level function."""
     start_match = re.search(
-        rf"(?m)^{re.escape(name)}\(\)\s*\{",
+        rf"(?m)^{re.escape(name)}\(\)\s*\{", source
     )
     if not start_match:
         raise AssertionError(f"missing shell function {name}()")
