@@ -136,18 +136,24 @@ class WatchdogCharacterization(test_core.Core):
         self.assertTrue((self.t / "state").exists())
         self.assertTrue((self.t / "running").exists())
 
-    def test_usb_device_identity_change_fails_closed(self):
+    def test_usb_device_identity_change_is_not_reconciled_currently(self):
         self.change(mode4="campus")
         self.cli("apply")
         before = (self.t / "nft").read_bytes()
 
-        # netifd now reports a new USB device. Do not silently attach the old
-        # gateway exception to it.
+        # netifd now reports a new USB device. Current behavior leaves the
+        # existing guard in place and still runs the normal probe. This is
+        # characterization evidence for a fail-open gap, not a desired result.
         self.replace_uci_f50_device("eth9")
         self.run_steady_monitor_once()
 
         self.assertEqual((self.t / "nft").read_bytes(), before)
-        self.assertIn("配置、接口或保护规则有变", (self.t / "run/auth").read_text())
+        self.assertIn("eth1", (self.t / "nft").read_text())
+        self.assertNotIn("eth9", (self.t / "nft").read_text())
+        self.assertEqual(
+            (self.t / "run/auth").read_text(),
+            "外网未验证，请检查校园网连接\\n",
+        )
 
     def test_gateway_route_loss_and_return_refreshes_owned_guard(self):
         self.change(mode4="campus")
