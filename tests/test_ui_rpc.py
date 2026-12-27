@@ -42,7 +42,7 @@ class ViewContract(unittest.TestCase):
         menu = json.loads((PROJ/'root/usr/share/luci/menu.d/luci-app-campus-dualwan.json').read_text())
         self.assertIn('admin/network/campus-dualwan', menu)
         view = VIEW.read_text()
-        self.assertIn('getConfig().catch(() => null)', view)
+        self.assertIn('withTimeout(getConfig(), STATUS_TIMEOUT_MS).catch(() => null)', view)
         self.assertIn('controls.enabled.checked', view)
         self.assertIn("root.setAttribute('aria-busy'", view)
         self.assertIn("id:'cdw-message'", view)
