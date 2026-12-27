@@ -133,7 +133,7 @@ function lstatOrMissing(path) {
 	let s=fs.lstat(path);
 	if (s) return s;
 	let err=fs.error();
-	return err && match(err,/No such file or directory/) ? null : false;
+	return err && match(err,/(No such file or directory|ENOENT)/) ? null : false;
 }
 function clearRpcLock() {
 	// lstat is intentional: a symlink, regular file, or other non-directory
