@@ -81,7 +81,7 @@ class WatchdogInvariantContracts(WatchdogCharacterization):
             "2062: from all fwmark 0x3e00/0x3f00 7\n"
         )
 
-        result = self.cli("boot", ok=False)
+        result = self.cli("boot")
 
         # Once ownership and generation are proven, recovery should clear or
         # reconcile the stale owned rules and bring the managed service back.
