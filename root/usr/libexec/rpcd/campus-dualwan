@@ -99,7 +99,7 @@ function check(v,action,pw) {
 	return '';
 }
 function writePrivate(path,data) {
-	let f=fs.open(path,'we',0600);
+	let f=fs.open(path,'wxe',0600);
 	if (!f) return false;
 	let n=f.write(data), done=f.close();
 	return n===length(data) && done && fs.chmod(path,0600);
@@ -110,19 +110,37 @@ function singleStageFile(s) {
 }
 function cleanStage() {
 	let root=fs.lstat(STAGE);
-	if (!root) return true;
+	if (!root) {
+		let err=fs.error();
+		if (err=='No such file or directory') return true;
+		return false;
+	}
 	if (root.type!='dir') return false;
 	let delta=fs.lstat(STAGE+'/delta');
-	if (delta && delta.type!='dir') return false;
+	if (!delta) {
+		if (fs.error()!='No such file or directory') return false;
+	} else if (delta.type!='dir') return false;
 	let deltaCfg=fs.lstat(STAGE+'/delta/'+CFG);
-	if (deltaCfg && deltaCfg.type!='file') return false;
-	if (deltaCfg && !singleStageFile(deltaCfg)) return false;
+	if (!deltaCfg) {
+		if (fs.error()!='No such file or directory') return false;
+	} else {
+		if (deltaCfg.type!='file') return false;
+		if (!singleStageFile(deltaCfg)) return false;
+	}
 	let previous=fs.lstat(STAGE+'/previous');
-	if (previous && previous.type!='file') return false;
-	if (previous && !singleStageFile(previous)) return false;
+	if (!previous) {
+		if (fs.error()!='No such file or directory') return false;
+	} else {
+		if (previous.type!='file') return false;
+		if (!singleStageFile(previous)) return false;
+	}
 	let current=fs.lstat(STAGE+'/'+CFG);
-	if (current && current.type!='file') return false;
-	if (current && !singleStageFile(current)) return false;
+	if (!current) {
+		if (fs.error()!='No such file or directory') return false;
+	} else {
+		if (current.type!='file') return false;
+		if (!singleStageFile(current)) return false;
+	}
 	if (deltaCfg && !fs.unlink(STAGE+'/delta/'+CFG)) return false;
 	if (delta && !fs.rmdir(STAGE+'/delta')) return false;
 	if (previous && !fs.unlink(STAGE+'/previous')) return false;
