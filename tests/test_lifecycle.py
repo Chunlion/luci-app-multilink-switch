@@ -50,7 +50,7 @@ class LifecycleHook(unittest.TestCase):
             "#!/bin/sh\n"
             "printf invoked >" + str(self.root / "called") + "\n"
             "[ ! -e " + str(self.root / "fail") + "] || exit 1\n"
-            "rm -rf " + str(self.state) + "\n"
+            "[ -e " + str(self.root / "leave") + "] || rm -rf " + str(self.state) + "\n"
         )
         self.init.chmod(0o755)
 
@@ -90,6 +90,13 @@ class LifecycleHook(unittest.TestCase):
         self.assertTrue(self.state.exists())
         self.assertEqual((self.state / "original").read_text(), "backup\\n")
         self.assertEqual(self.external.read_bytes(), before)
+
+    def test_successful_stop_that_leaves_state_aborts(self):
+        self.state.mkdir()
+        (self.root / "leave").touch()
+        result = self.run_hook()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(self.state.exists())
 
     def test_missing_init_script_is_safe_only_without_managed_state(self):
         self.state.mkdir()
