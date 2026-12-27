@@ -56,6 +56,9 @@ def ipk(p):
         content = flat(t)
     assert b"default_postinst" in ctrl["postinst"][0]
     assert b"/etc/init.d/rpcd reload" in ctrl["postinst-pkg"][0], "RPC plugin not refreshed"
+    prerm = ctrl["prerm-pkg"][0]
+    assert b"/etc/init.d/campus-dualwan stop" in prerm, "IPK prerm must restore before deletion"
+    assert b"IPKG_INSTROOT" in prerm and b"exit 1" in prerm, "IPK prerm must abort on failed restore"
     data = ctrl["control"][0].decode()
     assert f"Package: {PKG}\n" in data and "Architecture: all\n" in data, data
     deps = set(re.search(r"^Depends: (.+)$", data, re.M)[1].split(", "))
@@ -71,6 +74,9 @@ def apk(p, binpath, keys):
     for hook in ("post-install", "post-upgrade"):
         body = re.search(rf"^  {hook}: \|\n((?:    [^\n]*\n)+)", data, re.M)
         assert body and "/etc/init.d/rpcd reload" in body[1], f"{hook}: RPC plugin not refreshed"
+    pre = re.search(r"^  pre-deinstall: \\|\\n((?:    [^\\n]*\\n)+)", data, re.M)
+    assert pre and "/etc/init.d/campus-dualwan stop" in pre[1], "APK pre-deinstall must restore before deletion"
+    assert "IPKG_INSTROOT" in pre[1] and "exit 1" in pre[1], "APK pre-deinstall must abort on failed restore"
     deps = set(re.findall(r"^    - (\S+)$", data.split("  depends:", 1)[1].split("  provides:", 1)[0], re.M))
     with tempfile.TemporaryDirectory() as d:
         subprocess.run([*cmd, "extract", "--no-chown", "--destination", d, p], check=True)
