@@ -529,7 +529,8 @@ publish_health() (
     ACTION=$action INTERFACE=$c4 DEVICE=$dev sh "$HOOK" >/dev/null 2>&1
 ) 8>>"$RPCGUARD"
 identity_fault_mark() {
-    local msg=${1-'接口身份发生变化，保护状态未确认，请重新应用'}
+    local msg=$1
+    [ -n "$msg" ] || msg='接口身份发生变化，保护状态未确认，请重新应用'
     printf '%s\n' "$msg" >"$RUN/identity_fault.tmp" &&
         mv -f "$RUN/identity_fault.tmp" "$RUN/identity_fault"
     note "$msg"
