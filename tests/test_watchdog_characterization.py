@@ -197,26 +197,61 @@ class WatchdogCharacterization(test_core.Core):
         self.assertFalse((self.t / "running").exists())
         self.assertEqual((self.t / "nft").read_text(), "")
 
-    def test_usb_device_identity_change_is_not_reconciled_currently(self):
+    def test_usb_device_identity_change_enters_owned_quarantine(self):
         self.change(mode4="campus")
         self.cli("apply")
-        before = (self.t / "nft").read_bytes()
 
-        # Change both UCI metadata and the live ubus l3_device. refresh_guard
-        # notices that the active guard header still names eth1, but the
-        # current monitor does not remove the stale guard or render a new one.
-        # This is characterization evidence for a fail-open gap, not a desired
-        # result: traffic moving to eth9 would not match the old eth1 guard.
+        # Status detects the new identity before the next monitor tick and no
+        # longer reports the stale eth1 guard as healthy.
+        self.replace_uci_f50_device("eth9")
+        self.assertIn("接口身份异常", self.cli("status").stdout)
+
+        self.run_steady_monitor_once()
+
+        guard = (self.t / "nft").read_text()
+        self.assertIn("cdw_quarantine", guard)
+        self.assertIn("policy drop", guard)
+        self.assertNotIn("eth1", guard)
+        self.assertNotIn("eth9", guard)
+        self.assertTrue((self.t / "run/identity_fault").exists())
+        self.assertTrue((self.t / "run/quarantine").exists())
+        self.assertNotIn("auth check campus", (self.t / "log").read_text())
+        self.cli("login", ok=False)
+        self.assertNotIn("auth login campus", (self.t / "log").read_text())
+
+    def test_usb_quarantine_is_idempotent_and_reapply_recovers(self):
+        self.change(mode4="campus")
+        self.cli("apply")
         self.replace_uci_f50_device("eth9")
         self.run_steady_monitor_once()
 
+        before = (self.t / "nft").read_bytes()
+        self.cli("tick")
         self.assertEqual((self.t / "nft").read_bytes(), before)
-        self.assertIn("eth1", (self.t / "nft").read_text())
-        self.assertNotIn("eth9", (self.t / "nft").read_text())
-        self.assertEqual(
-            (self.t / "run/auth").read_text(),
-            "配置、接口或保护规则有变，请检查后重新应用\n",
-        )
+
+        # An explicit apply with the now-current identity replaces the
+        # quarantine table and clears both fault markers.
+        self.cli("apply")
+        self.assertFalse((self.t / "run/identity_fault").exists())
+        self.assertFalse((self.t / "run/quarantine").exists())
+        restored = (self.t / "nft").read_text()
+        self.assertIn("# active br-lan wan eth9", restored)
+        self.assertNotIn("cdw_quarantine", restored)
+
+    def test_usb_identity_change_preserves_foreign_table(self):
+        self.change(mode4="campus")
+        self.cli("apply")
+        self.replace_uci_f50_device("eth9")
+        foreign = self.t / "nft"
+        foreign.write_text("table inet campus_dualwan { chain external { } }\\n")
+        before = foreign.read_bytes()
+
+        self.run_steady_monitor_once()
+
+        self.assertEqual(foreign.read_bytes(), before)
+        self.assertTrue((self.t / "run/identity_fault").exists())
+        self.assertFalse((self.t / "run/quarantine").exists())
+        self.assertIn("保护状态未确认", self.cli("status").stdout)
         self.assertNotIn("auth check campus", (self.t / "log").read_text())
 
     def test_gateway_route_loss_and_return_refreshes_owned_guard(self):
