@@ -127,9 +127,21 @@ return view.extend({
 			}
 			return seenConnected;
 		}
+		function isLive(n) {
+			if (disposed || n !== revision) return false;
+			if (isDetached()) {
+				cleanup();
+				return false;
+			}
+			return true;
+		}
 		const cleanup = () => {
 			if (disposed) return;
 			disposed = true;
+			revision += 1;
+			needsRefresh = false;
+			refreshPending = false;
+			pendingRefresh = null;
 			if (onVisibilityChange) document.removeEventListener('visibilitychange', onVisibilityChange);
 			if (onFocus) window.removeEventListener('focus', onFocus);
 			if (pollEntry) {
@@ -159,12 +171,13 @@ return view.extend({
 			const n = ++revision;
 			refreshPending = true;
 			refreshButton.disabled = true;
-			const request = withTimeout(getStatus(), STATUS_TIMEOUT_MS).then(s => { if (n === revision) show(s); })
-				.catch(() => { if (n === revision) show(null); })
+			const request = withTimeout(getStatus(), STATUS_TIMEOUT_MS).then(s => { if (isLive(n)) show(s); })
+				.catch(() => { if (isLive(n)) show(null); })
 				.finally(() => {
+					if (!isLive(n)) return;
 					refreshPending = false;
 					pendingRefresh = null;
-					if (n === revision) refreshButton.disabled = false;
+					refreshButton.disabled = false;
 					if (needsRefresh && !busy && !actionInFlight && !(typeof document !== 'undefined' && document.hidden)) {
 						needsRefresh = false;
 						refresh(true);
@@ -263,13 +276,13 @@ return view.extend({
 			if (custom !== false) n.setCustomValidity(message || '');
 			n.setAttribute('aria-invalid', message ? 'true' : 'false');
 			const id = n.id + '-error';
-			let error = document.getElementById(id);
+			let error = root.querySelector('#' + id);
 			if (message) {
 				if (!error) {
 					error = el('small', {id:id, class:'cdw-error', role:'status', 'aria-live':'polite'});
 					n.parentNode.appendChild(error);
 				}
-				error.textContent = message;
+				if (error.textContent !== message) error.textContent = message;
 				const described = (n.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean).filter(v => v !== id);
 				described.push(id); n.setAttribute('aria-describedby', described.join(' '));
 			} else {
@@ -352,8 +365,9 @@ return view.extend({
 		const changed = () => { notify('',false); sync(); };
 		form.addEventListener('change', changed); form.addEventListener('input', changed);
 		function requestAction(fn) {
+			const n = revision;
 			const worker = Promise.resolve().then(fn);
-			worker.then(releaseAction, releaseAction);
+			worker.then(() => releaseAction(n), () => releaseAction(n));
 			let timer;
 			const timeout = new Promise((resolve, reject) => {
 				timer = setTimeout(() => {
@@ -364,7 +378,8 @@ return view.extend({
 			});
 			return Promise.race([worker, timeout]).finally(() => clearTimeout(timer));
 		}
-		function releaseAction() {
+		function releaseAction(n) {
+			if (!isLive(n)) return;
 			actionInFlight = false;
 			needsRefresh = true;
 			sync();
@@ -373,15 +388,19 @@ return view.extend({
 		loginButton.addEventListener('click', async () => {
 			if (ro || busy || actionInFlight || loginButton.disabled) return;
 			actionInFlight = true; busy = true; loginButton.textContent = '认证请求中…'; sync();
+			const actionRevision = revision;
 			try {
 				const res = await requestAction(login);
+				if (!isLive(actionRevision)) return;
 				notify(res.message || '请查看认证状态。', !res.ok);
 				busy = false; sync();
 			} catch (error) {
+				if (!isLive(actionRevision)) return;
 				if (isTimeout(error))
 					notify('认证请求超时，结果未知。请刷新状态，不要立即重复认证。', true);
 				else notify('未收到认证请求的结果，请先核对状态。', true);
 			} finally {
+				if (!isLive(actionRevision)) return;
 				loginButton.textContent = '立即检查并认证'; busy = false; sync();
 			}
 		});
@@ -391,8 +410,10 @@ return view.extend({
 			const cfg = readForm();
 			const action = forget.checked ? 'clear' : pw.value ? 'set' : 'keep';
 			actionInFlight = true; busy = true; sync();
+			const actionRevision = revision;
 			try {
 				const res = await requestAction(() => applyConfig(cfg, action, pw.value, savedRevision));
+				if (!isLive(actionRevision)) return;
 				if (res && typeof res.revision === 'string') savedRevision = res.revision;
 				if (!res || !res.ok) { notify((res && res.message) || '保存失败，未确认应用。',true); return; }
 				if (action !== 'keep') c.has_password = action === 'set';
@@ -400,11 +421,15 @@ return view.extend({
 				pw.placeholder = c.has_password ? '已保存；留空不修改' : '未设置';
 				notify(res.message || '已应用。',false); busy = false; sync();
 			} catch (error) {
+				if (!isLive(actionRevision)) return;
 				if (isTimeout(error))
 					notify('保存并应用请求超时，结果未知。请刷新状态，确认设置是否已应用后再试。', true);
 				else notify('未收到路由器确认；请刷新页面，核对已保存的设置后再试。', true);
 			}
-			finally { busy = false; sync(); }
+			finally {
+				if (!isLive(actionRevision)) return;
+				busy = false; sync();
+			}
 		});
 		sync();
 		addPoll();
