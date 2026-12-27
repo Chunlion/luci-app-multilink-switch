@@ -116,11 +116,11 @@ class NativeLockPath(unittest.TestCase):
             with self.subTest(case=case):
                 self._reset_lock(lock)
                 if case == "directory-symlink":
-                    lock.symlink_to(outside, target_is_directory=True)
+                    lock.symlink_to(Path("..") / "external", target_is_directory=True)
                 elif case == "regular-file":
                     lock.write_bytes(b"lock-file-must-survive\n")
                 else:
-                    lock.symlink_to(outside / "missing", target_is_directory=True)
+                    lock.symlink_to(Path("..") / "external-missing", target_is_directory=True)
 
                 before_link = os.readlink(lock) if lock.is_symlink() else None
                 before_lock = None if before_link else lock.read_bytes()
