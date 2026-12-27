@@ -158,24 +158,33 @@ class WatchdogCharacterization(test_core.Core):
         self.assertEqual(foreign.read_bytes(), foreign_before)
         self.assertEqual((self.t / "state/installed.sha").read_bytes(), digest_before)
 
-    def test_direct_disable_then_init_start_leaves_managed_state(self):
-        self.cli("apply")
-        self.change(enabled="0")
-
-        # /etc/init.d/campus-dualwan start_service intentionally returns before
-        # invoking the controller when UCI is already disabled. This models a
-        # direct UCI edit followed by a boot/start event, not the explicit LuCI
-        # apply/stop transaction.
-        p = subprocess.run(
-            ["/bin/sh", "-c", f". {shlex.quote(str(INIT))}; start_service"],
+    def init_start(self):
+        """Run the packaged init entry with controller/state paths isolated."""
+        init = self.t / "init-campus-dualwan"
+        code = INIT.read_text().replace(
+            "/usr/libexec/campus-dualwan", str(self.scr)
+        ).replace("/etc/campus-dualwan-state", str(self.t / "state"))
+        init.write_text(code)
+        init.chmod(0o755)
+        return subprocess.run(
+            ["/bin/sh", "-c", f". {shlex.quote(str(init))}; start_service"],
             env=self.env,
             text=True,
             capture_output=True,
             timeout=5,
         )
+
+    def test_direct_disable_then_init_start_restores_managed_state(self):
+        self.cli("apply")
+        self.change(enabled="0")
+
+        # A committed direct disable must take the same guarded restore path as
+        # an explicit apply, rather than leaving the previous takeover active.
+        p = self.init_start()
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertTrue((self.t / "state").exists())
-        self.assertTrue((self.t / "running").exists())
+        self.assertFalse((self.t / "state").exists())
+        self.assertFalse((self.t / "running").exists())
+        self.assertEqual((self.t / "nft").read_text(), "")
 
     def test_usb_device_identity_change_is_not_reconciled_currently(self):
         self.change(mode4="campus")
