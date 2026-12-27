@@ -529,7 +529,7 @@ publish_health() (
 ) 8>>"$RPCGUARD"
 identity_fault_mark() {
     local msg='接口身份发生变化，已进入隔离，请重新应用'
-    printf '%s\\n' "$msg" >"$RUN/identity_fault.tmp" &&
+    printf '%s\n' "$msg" >"$RUN/identity_fault.tmp" &&
         mv -f "$RUN/identity_fault.tmp" "$RUN/identity_fault"
     note "$msg"
     return 1
@@ -539,10 +539,10 @@ quarantine_file() {
     # This table intentionally names only the current LAN device. It blocks
     # forwarding sourced from LAN without guessing either WAN after a USB
     # re-enumeration, while leaving router INPUT/OUTPUT and foreign tables alone.
-    printf '# quarantine %s\\n' "$lan"
-    printf 'table inet campus_dualwan {\\n chain cdw_quarantine {\\n'
-    printf ' type filter hook forward priority -5; policy accept;\\n'
-    printf ' iifname "%s" counter drop\\n }\\n}\\n' "$lan"
+    printf '# quarantine %s\n' "$lan"
+    printf 'table inet campus_dualwan {\n chain cdw_quarantine {\n'
+    printf ' type filter hook forward priority -5; policy accept;\n'
+    printf ' iifname "%s" counter drop\n }\n}\n' "$lan"
 }
 quarantine_identity() {
     local lan=$1
