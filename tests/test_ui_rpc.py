@@ -103,6 +103,8 @@ if (t('unknown') !== 'unknown') process.exit(3);
         self.assertIn("visibilitychange", view)
         self.assertIn('lastStatusText', view)
         self.assertIn('setValidity', view)
+        self.assertIn("class:'cdw-error', role:'alert', 'aria-live':'assertive', 'aria-atomic':'true'", view)
+        self.assertIn("n.setAttribute('aria-describedby'", view)
         self.assertIn("'aria-invalid'", view)
         self.assertIn('focusInvalid(form)', view)
         self.assertIn("statusLine.setAttribute('role', 'status')", view)
