@@ -147,5 +147,150 @@ class LifecycleHook(unittest.TestCase):
         self.assertNotIn("define Package/luci-app-campus-dualwan/postrm", text)
 
 
+import shutil
+import test_core
+
+
+class LifecycleStateIntegrity(test_core.Core):
+    """Fail-closed contracts for state paths and transaction artifacts.
+
+    These cases run the real script against the isolated Core fixture. They do
+    not touch a router, and they intentionally keep a red test when the
+    implementation silently accepts a malformed state path.
+    """
+
+    @staticmethod
+    def remove_path(path):
+        if path.is_symlink() or path.is_file():
+            path.unlink()
+        elif path.is_dir():
+            shutil.rmtree(path)
+
+    @staticmethod
+    def snapshot(path):
+        if path.is_symlink():
+            return ("symlink", os.readlink(path))
+        if path.is_dir():
+            children = []
+            for child in sorted(path.rglob("*"), key=lambda value: value.as_posix()):
+                children.append(
+                    (child.relative_to(path).as_posix(), LifecycleStateIntegrity.snapshot(child))
+                )
+            return ("dir", tuple(children))
+        if path.exists():
+            return ("file", path.read_bytes())
+        return ("missing",)
+
+    def snapshot_owned_paths(self, extra=()):
+        paths = (
+            self.stock,
+            self.t / "nft",
+            self.t / "run/guard",
+            self.t / "run/guard.live",
+            self.t / "running",
+            self.t / "autostart",
+            self.t / "service",
+            self.t / "state",
+            *extra,
+        )
+        return {str(path): self.snapshot(path) for path in paths}
+
+    def assert_snapshot_unchanged(self, before):
+        self.assertEqual(
+            self.snapshot_owned_paths(tuple(pathlib.Path(path) for path in before)),
+            before,
+        )
+
+    def replace_state_with_symlink(self, kind):
+        state = self.t / "state"
+        self.remove_path(state)
+        if kind == "directory":
+            target = self.t / "state-link-target"
+            target.mkdir()
+            (target / "sentinel").write_bytes(b"directory target\n")
+            state.symlink_to(target)
+            return target
+        if kind == "file":
+            target = self.t / "state-link-target"
+            target.write_bytes(b"file target\n")
+            state.symlink_to(target)
+            return target
+        target = self.t / "missing-state-link-target"
+        self.remove_path(target)
+        state.symlink_to(target)
+        return target
+
+    def assert_stop_rejects_state_link(self, kind):
+        self.cli("apply")
+        target = self.replace_state_with_symlink(kind)
+        before = self.snapshot_owned_paths((target,))
+        self.cli("stop", False)
+        self.assert_snapshot_unchanged(before)
+        self.assertTrue((self.t / "state").is_symlink())
+
+    def test_stop_rejects_state_symlink_to_directory(self):
+        self.assert_stop_rejects_state_link("directory")
+
+    def test_stop_rejects_state_symlink_to_file(self):
+        self.assert_stop_rejects_state_link("file")
+
+    def test_stop_rejects_dangling_state_symlink(self):
+        self.assert_stop_rejects_state_link("dangling")
+
+    def assert_stop_rejects_missing_artifact(self, name):
+        self.cli("apply")
+        artifact = self.t / "state" / name
+        self.assertTrue(artifact.is_file())
+        self.remove_path(artifact)
+        before = self.snapshot_owned_paths()
+        self.cli("stop", False)
+        self.assert_snapshot_unchanged(before)
+        self.assertTrue((self.t / "state").is_dir())
+
+    def test_stop_rejects_missing_original_backup(self):
+        self.assert_stop_rejects_missing_artifact("original")
+
+    def test_stop_rejects_missing_running_marker(self):
+        self.assert_stop_rejects_missing_artifact("was_running")
+
+    def test_stop_rejects_missing_installed_digest(self):
+        self.assert_stop_rejects_missing_artifact("installed.sha")
+
+    def test_stop_rejects_symlinked_original_backup(self):
+        self.cli("apply")
+        original = self.t / "state" / "original"
+        external = self.t / "external-original"
+        external.write_bytes(original.read_bytes())
+        original.unlink()
+        original.symlink_to(external)
+        before = self.snapshot_owned_paths((external,))
+        self.cli("stop", False)
+        self.assert_snapshot_unchanged(before)
+        self.assertTrue(original.is_symlink())
+
+    def assert_apply_rejects_state_new(self, kind):
+        state_new = self.t / "state.new"
+        external = self.t / "external-state-new"
+        if kind == "symlink":
+            external.mkdir()
+            (external / "sentinel").write_bytes(b"external state-new\n")
+            state_new.symlink_to(external)
+        else:
+            state_new.mkdir()
+            (state_new / "original").write_bytes(b"partial state\n")
+
+        before = self.snapshot_owned_paths((state_new, external))
+        self.cli("apply", False)
+        self.assert_snapshot_unchanged(before)
+        self.assertFalse((self.t / "state").exists())
+        self.assertFalse((self.t / "state").is_symlink())
+
+    def test_apply_rejects_state_new_symlink(self):
+        self.assert_apply_rejects_state_new("symlink")
+
+    def test_apply_rejects_partial_state_new_directory(self):
+        self.assert_apply_rejects_state_new("partial")
+
+
 if __name__ == "__main__":
     unittest.main()
