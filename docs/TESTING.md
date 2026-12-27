@@ -13,16 +13,18 @@ The build workflow pins `actions/checkout`, `actions/cache`, and `actions/upload
 浏览器、ubus 和 Linux 网络命名空间测试属于可选验证，需要额外的 rootfs、Chromium/Playwright 或内核工具，未配置时按测试脚本的 skip 规则处理。它们与 SDK 构建、程序模拟一样，不能替代 R3G/F50 真实硬件和校园门户的现场验收；现场清单见下文。
 
 
-## 0.1.0-r3
+## 当前自动测试
 
-本轮故障注入扩展已在 GitHub Actions run 52149071361（提交 4671d4b）上对 24.10.7 与 25.12.2 分别完成：`test_*.py` 各运行 129 项（119 项通过、10 项因可选环境缺失跳过），`review_*.py` 各 3 项通过，SDK 打包与校验均通过。新增模拟覆盖 mwan3 stop/start、nft apply、postcheck 失败回滚，外部 nft 表拒绝，及失败后重试和临时状态清理。未连接真实校园网、F50 或 R3G 硬件。
-
-默认测试使用本机 shell 和隔离的模拟服务。另有固件用户态、浏览器及 Linux 内核转发测试，未配置对应环境时自动跳过。独立中断恢复测试仍需单独运行。
+GitHub Actions 会在 24.10.7 和 25.12.2 SDK 矩阵中运行 Python 合同/事务、故障注入、认证边界、生命周期和前端静态检查，并分别完成 IPK/APK 打包校验。测试命令如下：
 
 ```sh
 python3 -m unittest discover -s tests -p 'test_*.py'
 python3 -m unittest discover -s tests -p 'review_*.py'
 ```
+
+测试集合会随每一轮新增用例变化，本文不再硬编码旧 run ID 或旧的通过/跳过数量；以目标提交对应的 GitHub Actions job summary 为准。默认测试使用虚构账号、接口、认证表单和隔离模拟服务，不连接真实校园网、F50 或 R3G。任何可选环境缺失都应按测试脚本明确标为 **skipped**，不能把跳过当成通过。
+
+tests/test_lifecycle.py 覆盖 IPK prerm 与 APK pre-deinstall 的同一恢复路径、staging（IPKG_INSTROOT）保护、init 脚本缺失、还原失败及残留托管状态。它验证的是 shell 契约和模拟文件，不等同于在实际 opkg/apk 数据库上升级或卸载；现场仍应先禁用并确认恢复，再进行包操作。
 
 可选完整测试需要 Linux、Python 3.12+、bubblewrap、可用的非特权用户及网络命名空间、iproute2、util-linux、curl、Playwright 和 Chromium。将 `OPENWRT_ROOTFS` 指向官方 x86/64 rootfs 解压后的绝对路径。建议分别使用 24.10.7 和 25.12.2。
 
@@ -40,7 +42,25 @@ OPENWRT_ROOTFS=/path/to/rootfs CDW_BROWSER_TESTS=1 CDW_UBUS_TESTS=1 CDW_NETNS_TE
 
 [历史 ImmortalWrt 25.12.2 虚拟机验收](VM-TESTS.md)记录的是当时的代码与安装包，不代表本次修改经过相同的端到端验收。
 
+## LuCI 前端状态与超时语义
+
+- 首次读取设置或状态超时会明确显示“读取超时/状态读取失败”，卡片显示“未知”；这不代表校园网或 F50 已断网，先刷新并以线路诊断和路由器实际状态为准。
+- “刷新状态”只读，不覆盖正在编辑的表单。页面隐藏、失焦或请求正在处理时刷新会排队，避免并发覆盖。
+- 保存并应用、认证请求超过前端等待时间时，提示“结果未知”，页面不会立即自动重放可能已到达路由器的请求；先刷新确认已保存的设置或认证状态，再决定是否重试。
+- 页面卸载会停止轮询和事件监听。浏览器静态/模拟测试只能验证页面契约、可访问性和并发保护，不能证明真实 LuCI、rpcd、ubus 或路由器网络可用。
+
+## 验证矩阵
+
+| 验证层级 | 可确认内容 | 不能替代 |
+| --- | --- | --- |
+| Python shell/ucode/JavaScript 合同与故障注入 | 配置事务、回滚、认证边界、生命周期和页面静态契约 | 固件真实命令行为、R3G 性能与 USB 稳定性 |
+| SDK 构建与包检查 | 24.10 IPK、25.12 APK 的文件布局、脚本语法和签名/哈希流程 | 目标设备安装后的 procd、opkg/apk 升级体验 |
+| 可选 MIPS rootfs / 网络命名空间 / 浏览器 | 受控用户态、转发和页面集成场景 | MT7621 真机、F50 枚举、校园门户、运营商网络 |
+| R3G + F50 现场 | 真实 USB、DHCP、mwan3、门户、IPv4/IPv6、重启和禁用恢复 | 不应由任何模拟或 SDK 结果替代 |
+
 ## Watchdog / monitor characterization（simulation）
+
+**现场阻断项：** 当前模拟已确认 USB 设备名从 eth1 变为 usb0 时存在 fail-open gap；在该场景完成真实 R3G/F50 验证并实现明确的身份失配保护前，不应把 watchdog 描述为可自愈或可自动迁移。
 
 `tests/test_watchdog_characterization.py` 在一次成功 `apply` 后注入运行时故障，并把当前行为记录为 deterministic evidence；它不修改运行时代码，也不把模拟结果当成 R3G/F50 现场验收：
 
