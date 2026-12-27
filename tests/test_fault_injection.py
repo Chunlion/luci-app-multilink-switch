@@ -116,7 +116,7 @@ esac
         self.assert_transient_state_clean()
         self.cli("apply")
         self.cli("stop")
-        self.assertEqual(self.stock.read_bytes(), test_core.Core.stock.read_bytes())
+        self.assertEqual(self.stock.read_bytes(), self.original_stock)
         self.assertFalse((self.t / "state").exists())
 
     def test_nft_apply_failure_restores_guard_and_retry_is_clean(self):
@@ -131,7 +131,7 @@ esac
         self.assert_transient_state_clean()
         self.cli("apply")
         self.cli("stop")
-        self.assertEqual(self.stock.read_bytes(), test_core.Core.stock.read_bytes())
+        self.assertEqual(self.stock.read_bytes(), self.original_stock)
         self.assertFalse((self.t / "state").exists())
 
     def test_postcheck_failure_restores_config_and_retry_is_clean(self):
@@ -147,7 +147,7 @@ esac
         (self.t / "postfail").unlink()
         self.cli("apply")
         self.cli("stop")
-        self.assertEqual(self.stock.read_bytes(), test_core.Core.stock.read_bytes())
+        self.assertEqual(self.stock.read_bytes(), self.original_stock)
         self.assertFalse((self.t / "state").exists())
 
     def test_foreign_nft_table_rejects_apply_without_mutation(self):
