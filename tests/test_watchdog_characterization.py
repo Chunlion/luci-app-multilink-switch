@@ -35,16 +35,25 @@ class WatchdogCharacterization(test_core.Core):
         return self.cli("run")
 
     def replace_uci_f50_device(self, device):
-        """Simulate a USB netifd device identity change after apply."""
-        path = self.bin / "uci"
-        if path.is_symlink():
-            path.unlink()
+        """Simulate a USB identity change at both UCI and ubus layers.
+
+        device() resolves the live l3_device from ubus first, so changing only
+        network.f50.device would leave this fixture on eth1 and make the
+        characterization a false positive.
+        """
         script = test_core.MOCK.replace(
             "network.f50.device|network.f6.device) echo eth1;;",
             f"network.f50.device|network.f6.device) echo {device};;",
+        ).replace(
+            "network.interface.f50|network.interface.f6) echo eth1;;",
+            f"network.interface.f50|network.interface.f6) echo {device};;",
         )
-        path.write_text(script)
-        path.chmod(0o755)
+        for name in ("uci", "ubus"):
+            path = self.bin / name
+            if path.is_symlink():
+                path.unlink()
+            path.write_text(script)
+            path.chmod(0o755)
 
     def test_monitor_tick_does_not_reconcile_a_mwan_stop(self):
         self.cli("apply")
@@ -84,38 +93,66 @@ class WatchdogCharacterization(test_core.Core):
         self.assertEqual(self.stock.read_bytes(), before)
         self.assertIn("规则异常", self.cli("status").stdout)
 
+    def test_postcheck_drift_does_not_gate_steady_auth_currently(self):
+        # ready() intentionally models the current monitor gate: it checks
+        # ownership/rendering but not postcheck. Keep this characterization
+        # explicit so a future safety gate cannot regress unnoticed.
+        self.change(auto_login="1")
+        self.cli("apply")
+        (self.t / "postfail").touch()
+        (self.t / "check_rc").write_text("10")
+        (self.t / "login_rc").write_text("14")
+
+        self.run_steady_monitor_once()
+
+        log = (self.t / "log").read_text()
+        self.assertIn("auth check campus", log)
+        self.assertIn("auth login campus", log)
+        self.assertIn("规则异常", self.cli("status").stdout)
+
     def test_boot_rejects_stale_owned_rules_after_mwan_stop(self):
         self.cli("apply")
         before = self.stock.read_bytes()
         guard = (self.t / "nft").read_bytes()
         (self.t / "running").unlink()
         # These are the plugin's own priority rules left behind by a crash.
-        (self.t / "foreign_rules").write_text(
+        foreign = self.t / "foreign_rules"
+        foreign.write_text(
             "2061: from all fwmark 0x3d00/0x3f00 6\n"
             "2062: from all fwmark 0x3e00/0x3f00 7\n"
         )
+        foreign_before = foreign.read_bytes()
+        digest_before = (self.t / "state/installed.sha").read_bytes()
 
         self.cli("boot", False)
 
         # Current routing_safe requires mwan3 to be running before it accepts
-        # 2061/2062, so boot fails closed and leaves the takeover untouched.
+        # 2061/2062, so boot fails closed and leaves every takeover artifact
+        # untouched, including the pre-existing priority-rule fixture.
         self.assertFalse((self.t / "running").exists())
         self.assertEqual(self.stock.read_bytes(), before)
         self.assertEqual((self.t / "nft").read_bytes(), guard)
+        self.assertEqual(foreign.read_bytes(), foreign_before)
+        self.assertEqual((self.t / "state/installed.sha").read_bytes(), digest_before)
 
     def test_boot_rejects_foreign_priority_rule_without_mutation(self):
         self.cli("apply")
         before = self.stock.read_bytes()
         guard = (self.t / "nft").read_bytes()
-        (self.t / "foreign_rules").write_text(
+        foreign = self.t / "foreign_rules"
+        foreign.write_text(
             "1350: from all lookup 90\n"
         )
+        foreign_before = foreign.read_bytes()
+        digest_before = (self.t / "state/installed.sha").read_bytes()
 
         self.cli("boot", False)
 
         self.assertTrue((self.t / "running").exists())
         self.assertEqual(self.stock.read_bytes(), before)
         self.assertEqual((self.t / "nft").read_bytes(), guard)
+        self.assertEqual(foreign.read_bytes(), foreign_before)
+        self.assertEqual((self.t / "state/installed.sha").read_bytes(), digest_before)
 
     def test_direct_disable_then_init_start_leaves_managed_state(self):
         self.cli("apply")
@@ -141,9 +178,11 @@ class WatchdogCharacterization(test_core.Core):
         self.cli("apply")
         before = (self.t / "nft").read_bytes()
 
-        # netifd now reports a new USB device. Current behavior leaves the
-        # existing guard in place and still runs the normal probe. This is
-        # characterization evidence for a fail-open gap, not a desired result.
+        # Change both UCI metadata and the live ubus l3_device. refresh_guard
+        # notices that the active guard header still names eth1, but the
+        # current monitor does not remove the stale guard or render a new one.
+        # This is characterization evidence for a fail-open gap, not a desired
+        # result: traffic moving to eth9 would not match the old eth1 guard.
         self.replace_uci_f50_device("eth9")
         self.run_steady_monitor_once()
 
@@ -152,8 +191,9 @@ class WatchdogCharacterization(test_core.Core):
         self.assertNotIn("eth9", (self.t / "nft").read_text())
         self.assertEqual(
             (self.t / "run/auth").read_text(),
-            "外网未验证，请检查校园网连接\n",
+            "配置、接口或保护规则有变，请检查后重新应用\n",
         )
+        self.assertNotIn("auth check campus", (self.t / "log").read_text())
 
     def test_gateway_route_loss_and_return_refreshes_owned_guard(self):
         self.change(mode4="campus")
