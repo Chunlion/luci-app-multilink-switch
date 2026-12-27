@@ -36,6 +36,18 @@ OPENWRT_ROOTFS=/path/to/rootfs CDW_BROWSER_TESTS=1 CDW_UBUS_TESTS=1 CDW_NETNS_TE
 
 [历史 ImmortalWrt 25.12.2 虚拟机验收](VM-TESTS.md)记录的是当时的代码与安装包，不代表本次修改经过相同的端到端验收。
 
+## Watchdog / monitor characterization（simulation）
+
+`tests/test_watchdog_characterization.py` 在一次成功 `apply` 后注入运行时故障，并把当前行为记录为 deterministic evidence；它不修改运行时代码，也不把模拟结果当成 R3G/F50 现场验收：
+
+- monitor 已完成首次 reconcile 后，mwan3 被停止时，`tick` 报告“配置、接口或保护规则有变”，但当前 steady-state monitor 不会再次调用 reconcile 或自动启动 mwan3。
+- 已拥有的 nft 保护表被删除时，`tick` 会在设备身份仍匹配时重建它；postcheck 漂移只会在 status 暴露“规则异常”，不会由 `tick` 静默重写 mwan3。
+- mwan3 停止后遗留的 2061/2062 owned-looking priority rules 会按当前 `routing_safe` 的 fail-closed 逻辑阻止 boot；同样，外部 1350 priority rule 也阻止 boot，且配置与 guard 均保持不变。
+- 直接把 UCI `enabled` 改为 0 再走 init 的 `start_service` 时，入口会提前返回，托管备份和运行状态仍在；显式 `apply/stop` 事务仍是恢复路径。这是已记录的当前 gap，不是期望行为声明。
+- 当前模拟中 USB device identity 改变时，`tick` 仍会沿用旧 guard 并继续普通探测，未迁移到新设备也未显式告警；这是已记录的 fail-open gap。网关路由短暂缺失时 guard 先去掉私有网关例外，路由回来后由 `tick` 刷新已拥有的 guard。
+
+这些是当前模拟证据和已知边界，不能解读为 watchdog 已具备故障自愈、硬件可用性或主备切换时延保证。
+
 ## R3G 实机
 
 实机验收建议在本地 LAN 下进行：
