@@ -2,6 +2,10 @@
 
 自动测试使用虚构账号、接口和认证表单，不连接真实校园网或读取用户凭据。固件 SDK 构建、程序模拟测试不能替代 R3G 实机验证。
 
+## GitHub Actions supply-chain pinning
+
+The build workflow pins `actions/checkout`, `actions/cache`, and `actions/upload-artifact` to immutable commit SHAs rather than moving `v4` tags. This keeps CI behavior auditable and prevents a tag change from silently changing the build environment. Update a pin only after reviewing the action release and confirming both SDK matrix jobs pass.
+
 ## 自动、可选与现场验证边界
 
 默认 GitHub Actions 会在 24.10.7 和 25.12.2 SDK 矩阵中运行 Python 合同/事务测试、shell/JavaScript 语法检查和两套 SDK 打包校验。部署目录中无扩展名的 shell 入口会按路径和 shebang 白名单执行 `bash -n`；rpcd 的 ucode 入口只在 runner 提供实际 `ucode` 编译器时做 ucode 语法检查，否则明确报告 **skipped**，不会交给 `node --check`。CI 还会显式调用 `tests/r3g_rpc_smoke.sh`；没有一次性 R3G rootfs 与可信静态 qemu-mipsel 时，入口会明确输出 **skipped** 并成功退出，而不是伪装成通过。配置 `CDW_R3G_ROOTFS` 和 `CDW_STATIC_QEMU_MIPSEL`（或直接传入两个路径）后才会执行 MIPS 用户态检查。
