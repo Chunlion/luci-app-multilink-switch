@@ -323,16 +323,23 @@ class LifecycleStateIntegrity(test_core.Core):
         if kind == "directory":
             self.assertTrue(artifact.is_dir())
 
-    def test_stop_rejects_symlinked_or_hardlinked_transaction_artifacts(self):
-        for name in ("installed.sha", "was_running"):
-            for kind in ("symlink", "hardlink"):
-                with self.subTest(name=name, kind=kind):
-                    self.assert_stop_rejects_artifact_alias(name, kind)
+    def test_stop_rejects_symlinked_installed_digest(self):
+        self.assert_stop_rejects_artifact_alias("installed.sha", "symlink")
 
-    def test_stop_rejects_nonregular_transaction_artifacts(self):
-        for name in ("installed.sha", "was_running"):
-            with self.subTest(name=name):
-                self.assert_stop_rejects_artifact_alias(name, "directory")
+    def test_stop_rejects_hardlinked_installed_digest(self):
+        self.assert_stop_rejects_artifact_alias("installed.sha", "hardlink")
+
+    def test_stop_rejects_symlinked_running_marker(self):
+        self.assert_stop_rejects_artifact_alias("was_running", "symlink")
+
+    def test_stop_rejects_hardlinked_running_marker(self):
+        self.assert_stop_rejects_artifact_alias("was_running", "hardlink")
+
+    def test_stop_rejects_nonregular_installed_digest(self):
+        self.assert_stop_rejects_artifact_alias("installed.sha", "directory")
+
+    def test_stop_rejects_nonregular_running_marker(self):
+        self.assert_stop_rejects_artifact_alias("was_running", "directory")
 
     @unittest.expectedFailure
     def test_stop_refuses_missing_ownership_proof_state(self):
