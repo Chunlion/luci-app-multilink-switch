@@ -109,6 +109,28 @@ class LifecycleHook(unittest.TestCase):
         result = self.run_hook()
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_unknown_argument_is_a_noop_and_preserves_managed_state(self):
+        self.state.mkdir()
+        result = self.run_hook("configure")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.state.exists())
+        self.assertFalse((self.root / "called").exists())
+
+    def test_repeated_remove_and_upgrade_are_idempotent(self):
+        self.state.mkdir()
+        first_remove = self.run_hook("remove")
+        second_remove = self.run_hook("remove")
+        self.assertEqual(first_remove.returncode, 0, first_remove.stderr)
+        self.assertEqual(second_remove.returncode, 0, second_remove.stderr)
+        self.assertFalse(self.state.exists())
+
+        self.state.mkdir()
+        first_upgrade = self.run_hook("upgrade")
+        second_upgrade = self.run_hook("upgrade")
+        self.assertEqual(first_upgrade.returncode, 0, first_upgrade.stderr)
+        self.assertEqual(second_upgrade.returncode, 0, second_upgrade.stderr)
+        self.assertFalse(self.state.exists())
+
     def test_sdk_staging_does_not_touch_live_service(self):
         self.state.mkdir()
         result = self.run_hook(staging=str(self.root / "staging"))
