@@ -356,9 +356,9 @@ esac
         self.assertIn("配置、接口或保护规则有变", (self.t / "run/auth").read_text())
         self.assertFalse((self.t / "run/identity_fault").exists())
 
-        # The one-shot fault is consumed, so a subsequent monitor iteration
-        # can safely commit the refreshed guard.
-        self.run_steady_monitor_once()
+        # The one-shot fault is consumed, so a subsequent tick can safely
+        # commit the refreshed guard without starting a second service loop.
+        self.cli("tick")
         self.assertIn("ip daddr != 192.168.0.1", (self.t / "nft").read_text())
 
 
