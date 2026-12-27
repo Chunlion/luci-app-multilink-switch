@@ -15,51 +15,51 @@ permissions:
   contents: read
 
 concurrency:
-  group: campus-dualwan-release-\${{ inputs.tag || 'v0.1.0-r3' }}
+  group: campus-dualwan-release-${{ inputs.tag || 'v0.1.0-r3' }}
   cancel-in-progress: false
 
 jobs:
   prepare:
     runs-on: ubuntu-24.04
     outputs:
-      tag: \${{ steps.target.outputs.tag }}
-      commit: \${{ steps.target.outputs.commit }}
+      tag: ${{ steps.target.outputs.tag }}
+      commit: ${{ steps.target.outputs.commit }}
     steps:
       - id: target
         name: Resolve and verify the existing tag
         env:
-          GH_TOKEN: \${{ github.token }}
-          REQUESTED_TAG: \${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          test "\${REQUESTED_TAG}" = "v0.1.0-r3" || {
+          test "${REQUESTED_TAG}" = "v0.1.0-r3" || {
             echo "Only the pre-created v0.1.0-r3 tag is releaseable" >&2
             exit 1
           }
-          ref_json=$(gh api "repos/\${GITHUB_REPOSITORY}/git/ref/tags/\${REQUESTED_TAG}")
-          object_type=$(jq -r '.object.type' <<<"\${ref_json}")
-          object_sha=$(jq -r '.object.sha' <<<"\${ref_json}")
-          case "\${object_type}" in
+          ref_json=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${REQUESTED_TAG}")
+          object_type=$(jq -r '.object.type' <<<"${ref_json}")
+          object_sha=$(jq -r '.object.sha' <<<"${ref_json}")
+          case "${object_type}" in
             commit)
-              commit="\${object_sha}"
+              commit="${object_sha}"
               ;;
             tag)
-              tag_json=$(gh api "repos/\${GITHUB_REPOSITORY}/git/tags/\${object_sha}")
-              test "\$(jq -r '.object.type' <<<"\${tag_json}")" = commit
-              commit="\$(jq -r '.object.sha' <<<"\${tag_json}")"
+              tag_json=$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${object_sha}")
+              test "$(jq -r '.object.type' <<<"${tag_json}")" = commit
+              commit="$(jq -r '.object.sha' <<<"${tag_json}")"
               ;;
             *)
-              echo "Unsupported tag object type: \${object_type}" >&2
+              echo "Unsupported tag object type: ${object_type}" >&2
               exit 1
               ;;
           esac
-          [[ "\${commit}" =~ ^[0-9a-f]{40}$ ]]
-          gh api "repos/\${GITHUB_REPOSITORY}/commits/\${commit}" >/dev/null
+          [[ "${commit}" =~ ^[0-9a-f]{40}$ ]]
+          gh api "repos/${GITHUB_REPOSITORY}/commits/${commit}" >/dev/null
           {
-            echo "tag=\${REQUESTED_TAG}"
-            echo "commit=\${commit}"
-          } >>"\${GITHUB_OUTPUT}"
-          echo "Using existing \${REQUESTED_TAG} at \${commit}; no tag will be created."
+            echo "tag=${REQUESTED_TAG}"
+            echo "commit=${commit}"
+          } >>"${GITHUB_OUTPUT}"
+          echo "Using existing ${REQUESTED_TAG} at ${commit}; no tag will be created."
 
   packages:
     needs: prepare
@@ -73,7 +73,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: \${{ needs.prepare.outputs.commit }}
+          ref: ${{ needs.prepare.outputs.commit }}
           fetch-depth: 0
       - name: Install SDK prerequisites
         run: |
@@ -81,27 +81,27 @@ jobs:
           sudo apt-get install -y build-essential gawk git libncurses-dev rsync unzip zstd gettext file python3 nodejs
       - name: Verify checkout is the resolved tag commit
         env:
-          EXPECTED_COMMIT: \${{ needs.prepare.outputs.commit }}
-        run: test "\$(git rev-parse HEAD)" = "\${EXPECTED_COMMIT}"
+          EXPECTED_COMMIT: ${{ needs.prepare.outputs.commit }}
+        run: test "$(git rev-parse HEAD)" = "${EXPECTED_COMMIT}"
       - name: Build and validate package
         env:
-          EXPECTED_COMMIT: \${{ needs.prepare.outputs.commit }}
+          EXPECTED_COMMIT: ${{ needs.prepare.outputs.commit }}
         run: |
           set -euo pipefail
-          ./scripts/build-package.sh "\${{ matrix.version }}"
-          mapfile -t packages < <(find "dist/\${{ matrix.version }}" -maxdepth 1 -type f \\
+          ./scripts/build-package.sh "${{ matrix.version }}"
+          mapfile -t packages < <(find "dist/${{ matrix.version }}" -maxdepth 1 -type f \
             \\( -name '*.ipk' -o -name '*.apk' \\) -print)
-          test "\${#packages[@]}" -eq 1
-          source_epoch="\$(git show -s --format=%ct "\${EXPECTED_COMMIT}")"
-          python3 tests/check_buildinfo.py "dist/\${{ matrix.version }}/BUILDINFO" \\
-            --package "\${packages[0]}" \\
-            --makefile Makefile \\
-            --source-commit "\${EXPECTED_COMMIT}" \\
-            --source-date-epoch "\${source_epoch}"
+          test "${#packages[@]}" -eq 1
+          source_epoch="$(git show -s --format=%ct "${EXPECTED_COMMIT}")"
+          python3 tests/check_buildinfo.py "dist/${{ matrix.version }}/BUILDINFO" \
+            --package "${packages[0]}" \
+            --makefile Makefile \
+            --source-commit "${EXPECTED_COMMIT}" \
+            --source-date-epoch "${source_epoch}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: campus-dualwan-sdk-\${{ matrix.version }}-\${{ needs.prepare.outputs.commit }}
-          path: dist/\${{ matrix.version }}/
+          name: campus-dualwan-sdk-${{ matrix.version }}-${{ needs.prepare.outputs.commit }}
+          path: dist/${{ matrix.version }}/
           retention-days: 14
           if-no-files-found: error
 
@@ -113,53 +113,53 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: \${{ needs.prepare.outputs.commit }}
+          ref: ${{ needs.prepare.outputs.commit }}
           fetch-depth: 0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: campus-dualwan-sdk-24.10.7-\${{ needs.prepare.outputs.commit }}
+          name: campus-dualwan-sdk-24.10.7-${{ needs.prepare.outputs.commit }}
           path: bundle/24.10.7
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: campus-dualwan-sdk-25.12.2-\${{ needs.prepare.outputs.commit }}
+          name: campus-dualwan-sdk-25.12.2-${{ needs.prepare.outputs.commit }}
           path: bundle/25.12.2
       - name: Verify both SDK payloads and make one deterministic archive
         env:
-          EXPECTED_TAG: \${{ needs.prepare.outputs.tag }}
-          EXPECTED_COMMIT: \${{ needs.prepare.outputs.commit }}
+          EXPECTED_TAG: ${{ needs.prepare.outputs.tag }}
+          EXPECTED_COMMIT: ${{ needs.prepare.outputs.commit }}
         run: |
           set -euo pipefail
-          test "\$(git rev-parse HEAD)" = "\${EXPECTED_COMMIT}"
-          source_epoch="\$(git show -s --format=%ct "\${EXPECTED_COMMIT}")"
+          test "$(git rev-parse HEAD)" = "${EXPECTED_COMMIT}"
+          source_epoch="$(git show -s --format=%ct "${EXPECTED_COMMIT}")"
           for version in 24.10.7 25.12.2; do
-            mapfile -t packages < <(find "bundle/\${version}" -maxdepth 1 -type f \\
+            mapfile -t packages < <(find "bundle/${version}" -maxdepth 1 -type f \
               \\( -name '*.ipk' -o -name '*.apk' \\) -print)
-            test "\${#packages[@]}" -eq 1
-            python3 tests/check_buildinfo.py "bundle/\${version}/BUILDINFO" \\
-              --package "\${packages[0]}" \\
-              --makefile Makefile \\
-              --source-commit "\${EXPECTED_COMMIT}" \\
-              --source-date-epoch "\${source_epoch}"
+            test "${#packages[@]}" -eq 1
+            python3 tests/check_buildinfo.py "bundle/${version}/BUILDINFO" \
+              --package "${packages[0]}" \
+              --makefile Makefile \
+              --source-commit "${EXPECTED_COMMIT}" \
+              --source-date-epoch "${source_epoch}"
           done
           cat >bundle/RELEASE-MANIFEST <<EOF
           format=1
-          release_tag=\${EXPECTED_TAG}
-          source_commit=\${EXPECTED_COMMIT}
+          release_tag=${EXPECTED_TAG}
+          source_commit=${EXPECTED_COMMIT}
           sdk_versions=24.10.7 25.12.2
           EOF
           : >bundle/SHA256SUMS
           while IFS= read -r file; do
-            sha256sum "\${file}" >>bundle/SHA256SUMS
+            sha256sum "${file}" >>bundle/SHA256SUMS
           done < <(find bundle/24.10.7 bundle/25.12.2 -type f -print | LC_ALL=C sort)
-          archive="campus-dualwan-\${EXPECTED_TAG}-\${EXPECTED_COMMIT}.tar.gz"
-          GZIP=-n tar --sort=name --owner=0 --group=0 --numeric-owner \\
-            --mtime="@\${source_epoch}" -czf "\${archive}" \\
+          archive="campus-dualwan-${EXPECTED_TAG}-${EXPECTED_COMMIT}.tar.gz"
+          GZIP=-n tar --sort=name --owner=0 --group=0 --numeric-owner \
+            --mtime="@${source_epoch}" -czf "${archive}" \
             -C bundle 24.10.7 25.12.2 RELEASE-MANIFEST SHA256SUMS
           mkdir -p release-bundle
-          mv "\${archive}" release-bundle/
+          mv "${archive}" release-bundle/
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: campus-dualwan-bundle-\${{ needs.prepare.outputs.commit }}
+          name: campus-dualwan-bundle-${{ needs.prepare.outputs.commit }}
           path: release-bundle/
           retention-days: 14
           if-no-files-found: error
@@ -174,37 +174,37 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: campus-dualwan-bundle-\${{ needs.prepare.outputs.commit }}
+          name: campus-dualwan-bundle-${{ needs.prepare.outputs.commit }}
           path: release-bundle
       - name: Re-check tag identity and create a draft release
         env:
-          GH_TOKEN: \${{ github.token }}
-          EXPECTED_TAG: \${{ needs.prepare.outputs.tag }}
-          EXPECTED_COMMIT: \${{ needs.prepare.outputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_TAG: ${{ needs.prepare.outputs.tag }}
+          EXPECTED_COMMIT: ${{ needs.prepare.outputs.commit }}
         run: |
           set -euo pipefail
-          ref_json=$(gh api "repos/\${GITHUB_REPOSITORY}/git/ref/tags/\${EXPECTED_TAG}")
-          object_type=$(jq -r '.object.type' <<<"\${ref_json}")
-          object_sha=$(jq -r '.object.sha' <<<"\${ref_json}")
-          if [ "\${object_type}" = tag ]; then
-            tag_json=$(gh api "repos/\${GITHUB_REPOSITORY}/git/tags/\${object_sha}")
-            object_type=$(jq -r '.object.type' <<<"\${tag_json}")
-            object_sha=$(jq -r '.object.sha' <<<"\${tag_json}")
+          ref_json=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${EXPECTED_TAG}")
+          object_type=$(jq -r '.object.type' <<<"${ref_json}")
+          object_sha=$(jq -r '.object.sha' <<<"${ref_json}")
+          if [ "${object_type}" = tag ]; then
+            tag_json=$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${object_sha}")
+            object_type=$(jq -r '.object.type' <<<"${tag_json}")
+            object_sha=$(jq -r '.object.sha' <<<"${tag_json}")
           fi
-          test "\${object_type}" = commit
-          test "\${object_sha}" = "\${EXPECTED_COMMIT}"
-          archive="release-bundle/campus-dualwan-\${EXPECTED_TAG}-\${EXPECTED_COMMIT}.tar.gz"
-          test -s "\${archive}"
-          if gh api "repos/\${GITHUB_REPOSITORY}/releases/tags/\${EXPECTED_TAG}" >/dev/null 2>&1; then
-            echo "A release for \${EXPECTED_TAG} already exists; refusing to replace it." >&2
+          test "${object_type}" = commit
+          test "${object_sha}" = "${EXPECTED_COMMIT}"
+          archive="release-bundle/campus-dualwan-${EXPECTED_TAG}-${EXPECTED_COMMIT}.tar.gz"
+          test -s "${archive}"
+          if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${EXPECTED_TAG}" >/dev/null 2>&1; then
+            echo "A release for ${EXPECTED_TAG} already exists; refusing to replace it." >&2
             exit 1
           fi
-          printf '%s\\n' \\
-            "Source tag: \${EXPECTED_TAG}" \\
-            "Source commit: \${EXPECTED_COMMIT}" \\
-            "SDK payloads: 24.10.7 (IPK), 25.12.2 (APK)" \\
-            "" \\
-            "This release was created as a draft after strict BUILDINFO and SHA-256 validation." \\
+          printf '%s\n' \
+            "Source tag: ${EXPECTED_TAG}" \
+            "Source commit: ${EXPECTED_COMMIT}" \
+            "SDK payloads: 24.10.7 (IPK), 25.12.2 (APK)" \
+            "" \
+            "This release was created as a draft after strict BUILDINFO and SHA-256 validation." \
             "Publishing it remains a human action." |
-            gh release create "\${EXPECTED_TAG}" --verify-tag --draft \\
-              --title "campus-dualwan \${EXPECTED_TAG}" --notes-file - "\${archive}"
+            gh release create "${EXPECTED_TAG}" --verify-tag --draft \
+              --title "campus-dualwan ${EXPECTED_TAG}" --notes-file - "${archive}"
