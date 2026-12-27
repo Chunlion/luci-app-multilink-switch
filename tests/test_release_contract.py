@@ -25,6 +25,28 @@ class ReleaseContract(unittest.TestCase):
         self.assertNotRegex(self.workflow, r"(?m)^\s+(push|pull_request):")
         self.assertIn("Only the pre-created v0.1.0-r3 tag is releaseable", self.workflow)
 
+    def test_manual_dispatch_must_run_from_main(self):
+        self.assertIn("DISPATCH_EVENT: ${{ github.event_name }}", self.workflow)
+        self.assertIn("DISPATCH_REF: ${{ github.ref }}", self.workflow)
+        self.assertIn('test "${DISPATCH_EVENT}" = "workflow_dispatch"', self.workflow)
+        self.assertIn('test "${DISPATCH_REF}" = "refs/heads/main"', self.workflow)
+        self.assertIn("Release dispatch must run from refs/heads/main", self.workflow)
+
+    def test_release_actions_are_pinned_to_verified_node24_commits(self):
+        expected = {
+            "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)",
+            "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)",
+            "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (Node24)",
+        }
+        for action in expected:
+            self.assertIn(action, self.workflow)
+        for stale in (
+            "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+            "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+        ):
+            self.assertNotIn(stale, self.workflow)
+
     def test_historical_tag_is_immutable_and_workflow_does_not_move_tags(self):
         self.assertIn("`v0.1.0`", self.runbook)
         self.assertIn("Historical package/tag", self.runbook)

@@ -25,6 +25,21 @@ jobs:
       tag: ${{ steps.target.outputs.tag }}
       commit: ${{ steps.target.outputs.commit }}
     steps:
+      - id: dispatch-guard
+        name: Require release dispatch from main
+        env:
+          DISPATCH_EVENT: ${{ github.event_name }}
+          DISPATCH_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          test "${DISPATCH_EVENT}" = "workflow_dispatch" || {
+            echo "Release workflow only accepts workflow_dispatch" >&2
+            exit 1
+          }
+          test "${DISPATCH_REF}" = "refs/heads/main" || {
+            echo "Release dispatch must run from refs/heads/main; refusing ${DISPATCH_REF}" >&2
+            exit 1
+          }
       - id: target
         name: Resolve and verify the existing tag
         env:
@@ -71,7 +86,7 @@ jobs:
       matrix:
         version: ['24.10.7', '25.12.2']
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
           ref: ${{ needs.prepare.outputs.commit }}
           fetch-depth: 0
@@ -115,7 +130,7 @@ jobs:
             --makefile Makefile \
             --source-commit "${EXPECTED_COMMIT}" \
             --source-date-epoch "${source_epoch}"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: campus-dualwan-sdk-${{ matrix.version }}-${{ needs.prepare.outputs.commit }}
           path: dist/${{ matrix.version }}/
@@ -128,15 +143,15 @@ jobs:
       contents: read
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
           ref: ${{ needs.prepare.outputs.commit }}
           fetch-depth: 0
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (Node24)
         with:
           name: campus-dualwan-sdk-24.10.7-${{ needs.prepare.outputs.commit }}
           path: bundle/24.10.7
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (Node24)
         with:
           name: campus-dualwan-sdk-25.12.2-${{ needs.prepare.outputs.commit }}
           path: bundle/25.12.2
@@ -177,7 +192,7 @@ jobs:
             -C bundle 24.10.7 25.12.2 RELEASE-MANIFEST SHA256SUMS
           mkdir -p release-bundle
           mv "${archive}" release-bundle/
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: campus-dualwan-bundle-${{ needs.prepare.outputs.commit }}
           path: release-bundle/
@@ -192,7 +207,7 @@ jobs:
       contents: write
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (Node24)
         with:
           name: campus-dualwan-bundle-${{ needs.prepare.outputs.commit }}
           path: release-bundle
