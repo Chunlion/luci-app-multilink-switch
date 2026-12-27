@@ -57,7 +57,7 @@ class WatchdogCharacterization(test_core.Core):
         # generation but does not run apply_locked/restart mwan3.
         self.assertFalse((self.t / "running").exists())
         self.assertEqual(self.stock.read_bytes(), before)
-        self.assertIn("配置、接口或保护规则有变", self.cli("status").stdout)
+        self.assertIn("配置、接口或保护规则有变", (self.t / "run/auth").read_text())
 
     def test_deleted_owned_guard_is_recreated_by_tick(self):
         self.cli("apply")
