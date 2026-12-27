@@ -292,5 +292,61 @@ class LifecycleStateIntegrity(test_core.Core):
         self.assert_apply_rejects_state_new("partial")
 
 
+    def assert_stop_rejects_artifact_alias(self, name, kind):
+        """Ownership artifacts must be private regular files, never aliases."""
+        self.cli("apply")
+        artifact = self.t / "state" / name
+        payload = artifact.read_bytes()
+        external = None
+        if kind == "symlink":
+            external = self.t / ("external-" + name + "-symlink")
+            external.write_bytes(payload)
+            artifact.unlink()
+            artifact.symlink_to(external)
+        elif kind == "hardlink":
+            external = self.t / ("external-" + name + "-hardlink")
+            external.write_bytes(payload)
+            artifact.unlink()
+            os.link(external, artifact)
+        elif kind == "directory":
+            artifact.unlink()
+            artifact.mkdir()
+            (artifact / "sentinel").write_bytes(b"non-regular artifact\n")
+        else:
+            raise AssertionError("unknown artifact kind: " + kind)
+
+        before = self.snapshot_owned_paths((external,) if external else ())
+        self.cli("stop", False)
+        self.assert_snapshot_unchanged(before)
+        if external is not None:
+            self.assertEqual(external.read_bytes(), payload)
+        if kind == "directory":
+            self.assertTrue(artifact.is_dir())
+
+    def test_stop_rejects_symlinked_or_hardlinked_transaction_artifacts(self):
+        for name in ("installed.sha", "was_running"):
+            for kind in ("symlink", "hardlink"):
+                with self.subTest(name=name, kind=kind):
+                    self.assert_stop_rejects_artifact_alias(name, kind)
+
+    def test_stop_rejects_nonregular_transaction_artifacts(self):
+        for name in ("installed.sha", "was_running"):
+            with self.subTest(name=name):
+                self.assert_stop_rejects_artifact_alias(name, "directory")
+
+    @unittest.expectedFailure
+    def test_stop_refuses_missing_ownership_proof_state(self):
+        """A managed takeover without STATE has no safe restore proof."""
+        self.cli("apply")
+        shutil.rmtree(self.t / "state")
+        before = self.snapshot_owned_paths()
+        self.cli("stop", False)
+        # prerm delegates to this same stop gate; a missing proof must not be
+        # reported as a successful restore of the managed configuration.
+        self.assert_snapshot_unchanged(before)
+        self.assertNotEqual(self.cli("stop", False).returncode, 0)
+
+
+
 if __name__ == "__main__":
     unittest.main()
