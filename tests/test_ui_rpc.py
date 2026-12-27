@@ -50,6 +50,8 @@ class ViewContract(unittest.TestCase):
             '按权重均衡分配新连接', '双线路管理设置', '出口策略',
             '线路接口', '校园网认证', '立即检查并认证', '撤销编辑',
             '保存并应用', '清除已保存的密码',
+            '校园网权重', 'F50 权重', 'IPv4 出口', 'IPv6 出口',
+            '线路接口', '当前账号仅可查看状态。',
         ):
             self.assertIn(f"t('{copy}')", view)
         node = shutil.which('node')
