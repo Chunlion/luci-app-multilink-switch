@@ -434,6 +434,13 @@ valid_backup() {
     [ "$(sha "$STATE/original")" = "$STOCK" ] || return 1
     case "$(cat "$STATE/was_running" 2>/dev/null)" in 0|1) return 0;; *) return 1;; esac
 }
+# A running generation may be used for status, probing, or credential submission
+# only while its complete restore proof is valid. STATE.new is an unfinished
+# transaction, never an active generation.
+recovery_ready() {
+    [ ! -e "$STATE.new" ] && [ ! -L "$STATE.new" ] || return 1
+    valid_backup
+}
 # If power failed just after the config rename, preserve its ownership
 # before recycling next.sha for another transaction.
 recover_digest() {
@@ -589,18 +596,19 @@ uses_campus() { wants "$m4" campus || wants "$m6" campus; }
 ready() {
     [ "$enabled" = 1 ] && [ ! -e "$RUN/identity_fault" ] &&
         committed campus_dualwan && committed network &&
-        committed mwan3 && owns_config && "$MW" running >/dev/null 2>&1 &&
-        guard_owned && guard_identity_matches &&
-        render | cmp -s - "$ETC/config/mwan3" &&
+        committed mwan3 && recovery_ready && owns_config &&
+        "$MW" running >/dev/null 2>&1 && guard_owned &&
+        guard_identity_matches && render | cmp -s - "$ETC/config/mwan3" &&
         postcheck
 }
 same_generation() {
-    [ ! -f "$RUN/recheck" ] && [ "$1" = "$(sha "$ETC/config/campus_dualwan")" ] && ready
+    [ ! -f "$RUN/recheck" ] && [ "$1" = "$(sha "$ETC/config/campus_dualwan")" ] &&
+        recovery_ready && ready
 }
 guarded_login() (
     # Revalidate under both locks before letting the helper read credentials.
     flock -s -n 8 && flock -s -n 9 || return 15
-    same_generation "$generation" && uses_campus &&
+    recovery_ready && same_generation "$generation" && uses_campus &&
         { [ "$manual" = 1 ] || [ "$(cfg auto_login)" = 1 ]; } || return 15
     "$AUTH" login "$c4"
 ) 8>>"$RPCGUARD" 9>>"$RUN/controller.lock"
@@ -742,7 +750,10 @@ tick() (
     # Refresh the owned forwarding guard before evaluating the authentication
     # gate. A postcheck failure must block probes/logins without skipping guard
     # maintenance for an otherwise healthy generation.
-    if ! locked refresh_guard || ! ready; then
+    # Validate the restore proof before any guard refresh. An invalid
+    # generation must not be allowed to quarantine or rewrite live forwarding
+    # rules while it is already unable to restore the previous configuration.
+    if ! recovery_ready || ! locked refresh_guard || ! ready; then
         rm -f "$RUN/login" "$RUN/auth_time"
         authstate '配置、接口或保护规则有变，请检查后重新应用'
         return 0
@@ -768,7 +779,8 @@ tick() (
 queue_login() (
     flock -s -n 8 || return 1
     options
-    ready && uses_campus && "$SELF" running >/dev/null 2>&1 || return 1
+    recovery_ready && ready && uses_campus &&
+        "$SELF" running >/dev/null 2>&1 || return 1
     : >"$RUN/login"
 ) 8>>"$RPCGUARD"
 active_path() {
@@ -835,8 +847,8 @@ status_json() {
             v4='接口身份异常，请重新应用'; v6=$v4
             a='接口身份已变化，请重新应用'
             detail='检测到接口身份变化，尚未重新应用'
-        elif owns_config && "$MW" running >/dev/null 2>&1 &&
-             guard_owned && postcheck; then
+        elif recovery_ready && owns_config &&
+             "$MW" running >/dev/null 2>&1 && guard_owned && postcheck; then
             managed=1
             v4=$(active_path 4); v6=$(active_path 6)
         else
