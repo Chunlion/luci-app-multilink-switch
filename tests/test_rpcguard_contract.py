@@ -124,7 +124,7 @@ def _verified_ucode_helpers(source: str) -> set[str]:
         found: set[str] = set()
         if "fs.lstat" in body:
             found.add("lstat")
-        if re.search(r"\btype\s*!?=\s*['\"](?:file|dir)['\"]", body):
+        if re.search(r"\btype\s*(?:==|!=|=)\s*['\"](?:file|dir)['\"]", body):
             found.add("type")
         if re.search(r"\b(?:nlink|links)\b", body):
             found.add("nlink")
@@ -239,7 +239,7 @@ class RpcdRpcGuardContract(unittest.TestCase):
         # The helper may delegate lstat, type, and link-count checks to
         # separate primitives. Keep the contract semantic rather than binding
         # it to one helper name or one ordering.
-        self.assertRegex(source, r"\btype\s*!?=\s*['\"](?:file|dir)['\"]")
+        self.assertRegex(source, r"\btype\s*(?:==|!=|=)\s*['\"](?:file|dir)['\"]")
         self.assertRegex(source, r"\b(?:nlink|links)\b")
 
 
