@@ -215,11 +215,11 @@ return view.extend({
 					n.parentNode.appendChild(error);
 				}
 				error.textContent = message;
-				const described = (n.getAttribute('aria-describedby') || '').split(/\\s+/).filter(Boolean).filter(v => v !== id);
+				const described = (n.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean).filter(v => v !== id);
 				described.push(id); n.setAttribute('aria-describedby', described.join(' '));
 			} else {
 				if (error) error.remove();
-				const described = (n.getAttribute('aria-describedby') || '').split(/\\s+/).filter(Boolean).filter(v => v && v !== id);
+				const described = (n.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean).filter(v => v && v !== id);
 				n.setAttribute('aria-describedby', described.join(' '));
 			}
 		}
