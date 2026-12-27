@@ -125,7 +125,7 @@ class NativePutconfig(unittest.TestCase):
         self.sentinel = self.outside / "sentinel"
         self.script = self.t / "putconfig.sh"
         source = SCRIPT.read_text(encoding="utf-8")
-        prefix = source.split('case "\${1-}" in', 1)[0]
+        prefix = source.split('case "' + '$' + '{1-}" in', 1)[0]
         self.script.write_text(
             prefix + '\nputconfig "$1"\n',
             encoding="utf-8",
