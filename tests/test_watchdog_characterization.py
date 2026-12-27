@@ -496,6 +496,7 @@ esac
         )
 
     def test_direct_disable_init_noop_requires_no_state_artifact(self):
+        self.change(enabled="0")
         self.clear_state_artifact_paths()
         result, calls = self.init_start_probed()
         self.assertEqual(result.returncode, 0, result.stderr)
