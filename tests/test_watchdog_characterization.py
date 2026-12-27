@@ -519,8 +519,15 @@ esac
         self.change(enabled="0")
         self.make_state_artifact(kind)
         status = self.cli("status").stdout
-        self.assertTrue(
-            any(token in status for token in ("托管", "还原", "异常")),
+        detail = next(
+            (line[len("detail="):] for line in status.splitlines()
+             if line.startswith("detail=")),
+            "",
+        )
+        self.assertTrue(detail, f"status omitted detail for malformed {kind}: {status}")
+        self.assertNotEqual(
+            detail,
+            "未更改线路",
             f"disabled status hid malformed {kind}: {status}",
         )
 
