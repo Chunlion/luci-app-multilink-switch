@@ -52,6 +52,14 @@ class ViewContract(unittest.TestCase):
         self.assertIn("window.removeEventListener('focus'", view)
         self.assertIn("poll.remove(pollEntry)", view)
         self.assertIn('seenConnected', view)
+        self.assertIn('function isLive(n)', view)
+        self.assertIn('revision += 1;', view)
+        self.assertIn('if (!isLive(n)) return;', view)
+        self.assertIn('const actionRevision = revision;', view)
+        self.assertIn('worker.then(() => releaseAction(n)', view)
+        self.assertIn("root.querySelector('#' + id)", view)
+        self.assertNotIn('document.getElementById(id)', view)
+        self.assertIn('if (error.textContent !== message)', view)
         self.assertIn('function addPoll()', view)
         self.assertIn('unload() {', view)
         self.assertIn('if (!force && (busy || actionInFlight))', view)
@@ -320,4 +328,69 @@ class BrowserView(unittest.TestCase):
                 self.assertEqual(page.evaluate('window.poll.entries.length'),0)
                 page.close()
             browser.close()
+    def test_unload_ignores_late_status_and_apply_callbacks(self):
+        from playwright.sync_api import sync_playwright
+        css=VIEW.with_suffix('.css').read_text()
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN') or shutil.which('chromium'),args=['--no-sandbox'])
+            page=browser.new_page(viewport={'width':640,'height':750})
+            page.set_content('<meta name="viewport" content="width=device-width">')
+            page.add_style_tag(content=css)
+            page.evaluate("""() => {
+              window.calls=[];window.saved=null;window.ro=false;window.statusDeferred=false;
+              window.applyDeferred=false;window.statusResolvers=[];window.applyResolvers=[];
+              window.view={extend:x=>x};window.L={hasViewPermission:()=>!window.ro,resource:()=> 'data:text/css,'};
+              window.poll={entries:[],add:cb=>{window.poll.entries.push(cb);cb();return cb;},
+                remove:cb=>{window.poll.entries=window.poll.entries.filter(x=>x!==cb);}};
+              window.rpc={declare:d=>async(...args)=>{
+                window.calls.push(d.method);
+                if(d.method==='get')return {config:window.fixture,revision:'initial',interfaces:['campus','wwan','campus6','wwan6']};
+                if(d.method==='status'){
+                  if(window.statusDeferred)return new Promise(resolve=>window.statusResolvers.push(resolve));
+                  return {v4:'校园网',v6:'阻止外网',auth:'已认证',detail:'当前',campus:'接口未就绪',f50:'已获取地址和默认路由'};
+                }
+                if(d.method==='apply'){
+                  window.saved=args;
+                  if(window.applyDeferred)return new Promise(resolve=>window.applyResolvers.push(resolve));
+                }
+                return {ok:true,message:'已应用。',revision:'saved'};
+              }};
+            }""")
+            page.evaluate("(c)=>window.fixture=c",dict(BASE,has_password=False))
+            page.evaluate("(s)=>window.app=Function(s)()",VIEW.read_text())
+            page.evaluate("async()=>{window.appRoot=window.app.render(await window.app.load());document.body.append(window.appRoot)}")
+            page.wait_for_timeout(10)
+            page.wait_for_function("window.appRoot.querySelector('.cdw-footer [role=status]').textContent.includes('当前')")
+            before=page.evaluate("window.appRoot.querySelector('.cdw-footer [role=status]').textContent")
+            page.evaluate("window.statusDeferred=true")
+            page.get_by_role('button', name='刷新状态').click()
+            page.wait_for_function("window.statusResolvers.length === 1")
+            status_calls=page.evaluate("window.calls.length")
+            page.evaluate("""() => {
+              document.body.replaceChildren();window.app.unload();
+              window.statusResolvers.shift()({v4:'late',v6:'late',auth:'late',detail:'late'});
+            }""")
+            page.wait_for_timeout(0)
+            self.assertEqual(page.evaluate("window.appRoot.querySelector('.cdw-footer [role=status]').textContent"),before)
+            self.assertEqual(page.evaluate("window.calls.length"),status_calls)
+            self.assertEqual(page.evaluate("window.poll.entries.length"),0)
+
+            page.evaluate("async()=>{window.statusDeferred=false;window.appRoot=window.app.render(await window.app.load());document.body.append(window.appRoot)}")
+            page.wait_for_timeout(10)
+            page.fill('#cdw-interval','31')
+            page.evaluate("window.applyDeferred=true")
+            page.get_by_role('button', name='保存并应用').click()
+            page.wait_for_function("window.applyResolvers.length === 1")
+            busy_before=page.evaluate("window.appRoot.getAttribute('aria-busy')")
+            apply_calls=page.evaluate("window.calls.length")
+            page.evaluate("""() => {
+              document.body.replaceChildren();window.app.unload();
+              window.applyResolvers.shift()({ok:true,message:'late apply',revision:'late'});
+            }""")
+            page.wait_for_timeout(0)
+            self.assertEqual(page.evaluate("window.appRoot.getAttribute('aria-busy')"),busy_before)
+            self.assertNotIn('late apply',page.evaluate("window.appRoot.querySelector('#cdw-message').textContent"))
+            self.assertEqual(page.evaluate("window.calls.length"),apply_calls)
+            browser.close()
+
 if __name__=='__main__': unittest.main()
