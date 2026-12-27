@@ -47,6 +47,7 @@ function status() {
 	if (length(raw)>8192) return {ok:false,error:'状态响应过大。'};
 	let st;
 	try { st=json(raw); } catch (_) { return {ok:false,error:'状态响应格式无效。'}; }
+	if (type(st)!='object') return {ok:false,error:'状态响应格式无效。'};
 	for (let k in ['v4','v6','auth','detail','updated'])
 		if (type(st[k])=='string' && length(st[k])<=512) out[k]=st[k];
 	out.ok=true;
