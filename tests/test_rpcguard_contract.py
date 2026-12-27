@@ -28,14 +28,16 @@ CONTROLLER = ROOT / "root/usr/libexec/campus-dualwan"
 
 
 def _shell_function(source: str, name: str) -> str:
-    """Return a brace-delimited shell function body without assuming helpers."""
+    """Return a shell function body, including subshell-style definitions."""
     marker = re.search(
-        rf"(?m)^[ \t]*{re.escape(name)}[ \t]*\(\)[ \t]*\{{",
+        rf"(?m)^[ \t]*{re.escape(name)}[ \t]*\(\)[ \t]*(?P<open>[\{{\(])",
         source,
     )
     if marker is None:
         raise AssertionError(f"missing shell function {name}()")
 
+    opening = marker.group("open")
+    closing = "}" if opening == "{" else ")"
     depth = 1
     quote: str | None = None
     escaped = False
@@ -51,14 +53,24 @@ def _shell_function(source: str, name: str) -> str:
                 quote = None
         elif char in ("'", '"'):
             quote = char
-        elif char == "{":
+        elif char == opening:
             depth += 1
-        elif char == "}":
+        elif char == closing:
             depth -= 1
             if depth == 0:
                 return source[marker.end():index]
         index += 1
     raise AssertionError(f"unterminated shell function {name}()")
+
+
+def _shell_function_names(source: str) -> list[str]:
+    return [
+        match.group(1)
+        for match in re.finditer(
+            r"(?m)^[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*\(\)[ \t]*(?:\{|\()",
+            source,
+        )
+    ]
 
 
 def _ucode_functions(source: str) -> dict[str, str]:
@@ -134,11 +146,7 @@ def _verified_ucode_helpers(source: str) -> set[str]:
 def _verified_shell_helpers(source: str) -> set[str]:
     """Find shell helpers that prove regular, non-symlink, single-link files."""
     helpers: set[str] = set()
-    for match in re.finditer(
-        r"(?m)^[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*\(\)[ \t]*\{",
-        source,
-    ):
-        name = match.group(1)
+    for name in _shell_function_names(source):
         try:
             body = _shell_function(source, name)
         except AssertionError:
@@ -150,6 +158,24 @@ def _verified_shell_helpers(source: str) -> set[str]:
                 and re.search(r"-L|lstat", body)
                 and re.search(r"\b(?:links|nlink)\b", body)
             )
+        ):
+            helpers.add(name)
+    return helpers
+
+
+def _rpcguard_helpers(source: str, proof_helpers: set[str]) -> set[str]:
+    """Find helpers that own RPCGUARD and delegate its artifact proof."""
+    helpers: set[str] = set()
+    for name in _shell_function_names(source):
+        try:
+            body = _shell_function(source, name)
+        except AssertionError:
+            continue
+        if "RPCGUARD" not in body:
+            continue
+        if (
+            any(re.search(rf"\b{re.escape(helper)}\s*\(", body) for helper in proof_helpers)
+            or re.search(r"regular_artifact|stat\s+-c|lstat", body)
         ):
             helpers.add(name)
     return helpers
@@ -215,10 +241,11 @@ class ControllerRpcGuardContract(unittest.TestCase):
 
     def test_controller_delegates_every_rpcguard_lock_site(self):
         source = CONTROLLER.read_text(encoding="utf-8")
-        helpers = _verified_shell_helpers(source)
+        proof_helpers = _verified_shell_helpers(source)
+        rpcguard_helpers = _rpcguard_helpers(source, proof_helpers)
         self.assertTrue(
-            helpers,
-            "controller needs a shared regular_artifact/no-follow lock helper",
+            rpcguard_helpers,
+            "controller needs one shared helper that owns RPCGUARD and proves its artifact",
         )
         lock_sites = (
             "guarded_login",
@@ -229,15 +256,15 @@ class ControllerRpcGuardContract(unittest.TestCase):
             "reconcile",
         )
         for name in lock_sites:
-            self.assertIn(name, source, f"RPCGUARD lock site {name} disappeared")
-        delegated = any(
-            re.search(rf"\b{re.escape(helper)}\s*\(", source)
-            for helper in helpers
-        )
-        self.assertTrue(
-            delegated,
-            "all RPCGUARD lock sites must delegate to the shared proof helper",
-        )
+            body = _shell_function(source, name)
+            delegated = any(
+                re.search(rf"\b{re.escape(helper)}\s*\(", body)
+                for helper in rpcguard_helpers
+            )
+            self.assertTrue(
+                delegated,
+                f"{name}() must delegate its RPCGUARD lock to the shared helper",
+            )
 
 
 @unittest.skipUnless(
