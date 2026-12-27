@@ -320,4 +320,114 @@ class BrowserView(unittest.TestCase):
                 self.assertEqual(page.evaluate('window.poll.entries.length'),0)
                 page.close()
             browser.close()
+
+    def _new_browser_page(self, browser):
+        page = browser.new_page(viewport={'width': 800, 'height': 750})
+        page.set_content('<meta name="viewport" content="width=device-width">')
+        page.add_style_tag(content=VIEW.with_suffix('.css').read_text())
+        page.evaluate("""() => {
+          window.calls=[]; window.saved=null; window.ro=false;
+          window.delayStatus=false; window.resolveLate=null;
+          window.view={extend:x=>x};
+          window.L={hasViewPermission:()=>!window.ro,resource:()=> 'data:text/css,'};
+          window.poll={
+            entries:[],
+            add:cb=>{window.poll.entries.push(cb);cb();return cb;},
+            remove:cb=>{window.poll.entries=window.poll.entries.filter(x=>x!==cb);}
+          };
+          window.rpc={declare:d=>async(...args)=>{
+            window.calls.push(d.method);
+            if(d.method==='get')
+              return {config:window.fixture,revision:'initial',interfaces:['campus','wwan','campus6','wwan6']};
+            if(d.method==='status') {
+              if (window.delayStatus)
+                return new Promise(resolve=>{window.resolveLate=resolve;});
+              return {v4:'校园网',v6:'阻止外网',auth:'已认证',
+                      detail:'fresh status',campus:'接口未就绪',
+                      f50:'已获取地址和默认路由',checked:'12:00'};
+            }
+            if(d.method==='apply') {
+              window.saved=args;
+              return {ok:true,message:'已应用。',revision:'saved'};
+            }
+            return {ok:true,message:'已应用。',revision:'saved'};
+          }};
+        }""")
+        page.evaluate("(c)=>window.fixture=c", dict(BASE,has_password=True))
+        page.evaluate("(s)=>window.app=Function(s)()", VIEW.read_text())
+        page.evaluate("async()=>document.body.append(window.app.render(await window.app.load()))")
+        return page
+
+    def test_status_timeout_and_late_result_are_not_visible(self):
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(
+                executable_path=os.environ.get('CHROMIUM_BIN') or shutil.which('chromium'),
+                args=['--no-sandbox'])
+            page = self._new_browser_page(browser)
+            page.evaluate("window.delayStatus=true")
+            before = page.evaluate("window.calls.filter(x=>x==='status').length")
+            page.get_by_role('button', name='刷新状态').click()
+            page.wait_for_function("(b)=>window.calls.filter(x=>x==='status').length>b", before)
+            page.wait_for_timeout(8200)
+            self.assertIn('未知', page.locator('.cdw').inner_text())
+            page.evaluate("""() => window.resolveLate({
+                v4:'late status',v6:'late status',auth:'late status',
+                detail:'late status',campus:'late status',f50:'late status'
+            })""")
+            page.wait_for_timeout(100)
+            self.assertNotIn('late status', page.locator('.cdw').inner_text())
+            page.close()
+            browser.close()
+
+    def test_late_status_cannot_mutate_after_unload(self):
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(
+                executable_path=os.environ.get('CHROMIUM_BIN') or shutil.which('chromium'),
+                args=['--no-sandbox'])
+            page = self._new_browser_page(browser)
+            page.evaluate("""() => {
+                window.detachedStatus=document.querySelector('.cdw-note[role="status"]');
+                window.delayStatus=true;
+            }""")
+            before = page.evaluate("window.calls.filter(x=>x==='status').length")
+            page.get_by_role('button', name='刷新状态').click()
+            page.wait_for_function("(b)=>window.calls.filter(x=>x==='status').length>b", before)
+            page.wait_for_function("()=>window.resolveLate !== null")
+            previous = page.evaluate("window.detachedStatus.textContent")
+            page.evaluate("window.app.unload(); document.body.replaceChildren()")
+            page.evaluate("""() => window.resolveLate({
+                v4:'late-after-unload',v6:'late-after-unload',auth:'late-after-unload',
+                detail:'late-after-unload',campus:'late-after-unload',f50:'late-after-unload'
+            })""")
+            page.wait_for_timeout(100)
+            self.assertEqual(page.evaluate("window.detachedStatus.textContent"), previous)
+            page.close()
+            browser.close()
+
+    def test_visibility_defers_refresh_without_duplicate_poll(self):
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(
+                executable_path=os.environ.get('CHROMIUM_BIN') or shutil.which('chromium'),
+                args=['--no-sandbox'])
+            page = self._new_browser_page(browser)
+            before = page.evaluate("window.calls.filter(x=>x==='status').length")
+            page.evaluate("""() => {
+                Object.defineProperty(document, 'hidden', {configurable:true, value:true});
+                document.dispatchEvent(new Event('visibilitychange'));
+                window.poll.entries[0]();
+            }""")
+            page.wait_for_timeout(100)
+            self.assertEqual(page.evaluate("window.calls.filter(x=>x==='status').length"), before)
+            page.evaluate("""() => {
+                Object.defineProperty(document, 'hidden', {configurable:true, value:false});
+                document.dispatchEvent(new Event('visibilitychange'));
+            }""")
+            page.wait_for_function("(b)=>window.calls.filter(x=>x==='status').length>b", before)
+            self.assertEqual(page.evaluate("window.poll.entries.length"), 1)
+            page.close()
+            browser.close()
+
 if __name__=='__main__': unittest.main()
