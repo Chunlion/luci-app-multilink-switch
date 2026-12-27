@@ -9,6 +9,7 @@ const api = (method, params) => rpc.declare({
 const getConfig = api('get'), getStatus = api('status');
 const applyConfig = api('apply', ['config', 'password_action', 'password', 'revision']), login = api('login');
 const STATUS_TIMEOUT_MS = 8000, ACTION_TIMEOUT_MS = 15000;
+let activeCleanup = null;
 function withTimeout(promise, timeoutMs) {
 	let timer;
 	const timeout = new Promise((resolve, reject) => {
@@ -65,6 +66,7 @@ return view.extend({
 	handleSaveApply: null, handleSave: null, handleReset: null,
 
 	render(data) {
+		if (activeCleanup) activeCleanup();
 		const loaded = data[0];
 		const ro = L.hasViewPermission() !== true;
 		if (!ro && (!loaded || !loaded.config || !Array.isArray(loaded.interfaces)))
@@ -112,12 +114,35 @@ return view.extend({
 				.filter(v => typeof v === 'string' && v).join('');
 		}
 		let refreshPending = false, pendingRefresh = null, needsRefresh = false;
+		let disposed = false, pollEntry = null;
+		let onVisibilityChange = null, onFocus = null;
+		function isDetached() {
+			return typeof root.isConnected === 'boolean' && !root.isConnected;
+		}
+		const cleanup = () => {
+			if (disposed) return;
+			disposed = true;
+			if (onVisibilityChange) document.removeEventListener('visibilitychange', onVisibilityChange);
+			if (onFocus) window.removeEventListener('focus', onFocus);
+			if (pollEntry) {
+				if (typeof poll.remove === 'function') poll.remove(pollEntry);
+				pollEntry = null;
+			}
+			if (activeCleanup === cleanup) activeCleanup = null;
+		};
 		function refresh(force) {
+			if (disposed || isDetached()) {
+				cleanup();
+				return Promise.resolve();
+			}
 			if (typeof document !== 'undefined' && document.hidden) {
 				needsRefresh = true;
 				return Promise.resolve();
 			}
-			if (!force && busy) return Promise.resolve();
+			if (!force && (busy || actionInFlight)) {
+				needsRefresh = true;
+				return Promise.resolve();
+			}
 			if (refreshPending) {
 				needsRefresh = true;
 				return pendingRefresh || Promise.resolve();
@@ -132,7 +157,7 @@ return view.extend({
 					refreshPending = false;
 					pendingRefresh = null;
 					if (n === revision) refreshButton.disabled = false;
-					if (needsRefresh && !busy && !(typeof document !== 'undefined' && document.hidden)) {
+					if (needsRefresh && !busy && !actionInFlight && !(typeof document !== 'undefined' && document.hidden)) {
 						needsRefresh = false;
 						refresh(true);
 					}
@@ -141,19 +166,30 @@ return view.extend({
 			return request;
 		}
 		const refreshWhenVisible = () => {
-			if (!document.hidden && needsRefresh && !refreshPending && !busy && !actionInFlight) {
+			if (disposed || isDetached()) {
+				cleanup();
+				return;
+			}
+			if (document.hidden || busy || actionInFlight || refreshPending) {
+				needsRefresh = true;
+				return;
+			}
+			if (needsRefresh) {
 				needsRefresh = false;
 				refresh(true);
 			}
 		};
-		document.addEventListener('visibilitychange', refreshWhenVisible);
-		window.addEventListener('focus', refreshWhenVisible);
+		onVisibilityChange = () => refreshWhenVisible();
+		onFocus = () => refreshWhenVisible();
+		document.addEventListener('visibilitychange', onVisibilityChange);
+		window.addEventListener('focus', onFocus);
+		activeCleanup = cleanup;
 		refreshButton.addEventListener('click', () => refresh());
 		show(data[1]);
 		root.appendChild(block('当前状态', grid, links,
 			el('p',{class:'cdw-note', role:'note'},'策略卡表示已安装的出口规则；健康卡和认证卡表示当前探测状态，两者不等同于单个连接的实际出口。'),
 			el('div',{class:'cdw-footer'},refreshButton,statusLine)));
-		if (ro) { root.appendChild(el('p',{},'当前账号仅可查看状态。')); poll.add(refresh, 10); return root; }
+		if (ro) { root.appendChild(el('p',{},'当前账号仅可查看状态。')); pollEntry = poll.add(refresh, 10) || refresh; return root; }
 		const form = el('form', {autocomplete:'off'});
 		const box = el('fieldset', {class:'cdw-box'}, el('legend', {class:'cdw-legend'}, '双线路管理设置'));
 		['enabled','auto_login'].forEach(k => { controls[k] = input(k,'checkbox',c[k]); });
@@ -244,7 +280,7 @@ return view.extend({
 		}
 		function sync() {
 			box.disabled = busy || actionInFlight || ro;
-			root.setAttribute('aria-busy', busy ? 'true' : 'false');
+			root.setAttribute('aria-busy', busy || actionInFlight ? 'true' : 'false');
 			dirtyBanner.hidden = !dirty;
 			dirtyBanner.setAttribute('aria-hidden', dirty ? 'false' : 'true');
 			const enabled = controls.enabled.checked;
@@ -311,6 +347,7 @@ return view.extend({
 		}
 		function releaseAction() {
 			actionInFlight = false;
+			needsRefresh = true;
 			sync();
 			refreshWhenVisible();
 		}
@@ -320,13 +357,13 @@ return view.extend({
 			try {
 				const res = await requestAction(login);
 				notify(res.message || '请查看认证状态。', !res.ok);
-				busy = false; sync(); await refresh(true);
+				busy = false; sync();
 			} catch (error) {
 				if (isTimeout(error))
 					notify('认证请求超时，结果未知。请刷新状态，不要立即重复认证。', true);
 				else notify('未收到认证请求的结果，请先核对状态。', true);
 			} finally {
-				loginButton.textContent = '立即检查并认证'; busy = false; sync(); refreshWhenVisible();
+				loginButton.textContent = '立即检查并认证'; busy = false; sync();
 			}
 		});
 		form.addEventListener('submit', async e => {
@@ -342,16 +379,16 @@ return view.extend({
 				if (action !== 'keep') c.has_password = action === 'set';
 				Object.assign(c,cfg); pw.value = ''; forget.checked = false; dirty = false;
 				pw.placeholder = c.has_password ? '已保存；留空不修改' : '未设置';
-				notify(res.message || '已应用。',false); busy = false; sync(); await refresh(true);
+				notify(res.message || '已应用。',false); busy = false; sync();
 			} catch (error) {
 				if (isTimeout(error))
 					notify('保存并应用请求超时，结果未知。请刷新状态，确认设置是否已应用后再试。', true);
 				else notify('未收到路由器确认；请刷新页面，核对已保存的设置后再试。', true);
 			}
-			finally { busy = false; sync(); refreshWhenVisible(); }
+			finally { busy = false; sync(); }
 		});
 		sync();
-		poll.add(refresh, 10);
+		pollEntry = poll.add(refresh, 10) || refresh;
 		return root;
 	}
 });
