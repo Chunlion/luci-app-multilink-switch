@@ -36,7 +36,7 @@ def _shell_function(source: str, name: str) -> str:
     if not start_match:
         raise AssertionError(f"missing shell function {name}()")
     tail = source[start_match.end() :]
-    next_match = re.search(r"(?m)^[A-Za-z_][A-Za-z0-9_]*\(\)\s*\{\s*$", tail)
+    next_match = re.search(r"(?m)^[A-Za-z_][A-Za-z0-9_]*\(\)\s*\{", tail)
     return tail[: next_match.start()] if next_match else tail
 
 
