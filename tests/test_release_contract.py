@@ -36,7 +36,7 @@ class ReleaseContract(unittest.TestCase):
         expected = {
             "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)",
             "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)",
-            "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef833f # v8.0.2 (Node24)",
+            "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (Node24)",
         }
         for action in expected:
             self.assertIn(action, self.workflow)
