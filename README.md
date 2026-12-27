@@ -2,6 +2,8 @@
 
 用于 OpenWrt / ImmortalWrt 的 LuCI 插件。校园网接路由器 WAN 口，F50 通过 USB 网卡接入，同一个 LAN 和 Wi-Fi 可选择不同上网出口。基于系统现有 netifd 接口、firewall4 和 mwan3，不需要另装代理内核。
 
+实际部署设备与历史网络配置：[设备环境文档](docs/DEVICE_CONTEXT.md)。
+
 ## 出口策略
 
 IPv4、IPv6 分别选择策略：
