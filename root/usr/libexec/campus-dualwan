@@ -1,0 +1,437 @@
+#!/bin/sh
+# Owns only the stock mwan3 config while explicitly enabled, never netifd or fw4 UCI.
+set -f
+umask 077
+export LC_ALL=C
+ETC=/etc
+RUN=/var/run/campus-dualwan
+STATE=/etc/campus-dualwan-state
+MW=/etc/init.d/mwan3
+SELF=/etc/init.d/campus-dualwan
+AUTH=/usr/libexec/campus-dualwan-auth
+HOOK=/etc/hotplug.d/iface/15-mwan3
+MWRUN=/var/run/mwan3
+RPCGUARD=/var/lock/campus-dualwan-rpc.guard
+STOCK=391fce13910b62ebfdecd4be1230ea06f5d1ede250c24f4aeaecfd7e4d355905
+cfg() { uci -q get "campus_dualwan.main.$1"; }
+uc() { uci -q get "$1"; }
+nstat() { ubus call "network.interface.$1" status 2>/dev/null; }
+jf() { jsonfilter -e "$1" 2>/dev/null; }
+l3() { nstat "$1" | jf '@.l3_device'; }
+sha() { sha256sum "$1" 2>/dev/null | awk '{print $1}'; }
+name() { case "$1" in ''|[0-9]*|*[!A-Za-z0-9_]*) return 1;; esac; [ "${#1}" -le 15 ]; }
+devname() { case "$1" in ''|-*|*[!A-Za-z0-9_.-]*) return 1;; esac; [ "${#1}" -le 15 ]; }
+number() { case "$1" in ''|0[0-9]*|*[!0-9]*) return 1;; esac; [ "${#1}" -le 4 ] && [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]; }
+mode() { case "$1" in campus|f50|campus_first|f50_first|balance) return 0;; *) return 1;; esac; }
+wants() { case "$1:$2" in disabled:*|campus:f50|f50:campus) return 1;; *) return 0;; esac; }
+note() { printf '%s\n' "$1" >"$RUN/detail.tmp" && mv "$RUN/detail.tmp" "$RUN/detail"; }
+bad() { note "$1"; printf '%s\n' "$1" >&2; return 1; }
+prep() { mkdir -p "$RUN" && chmod 700 "$RUN"; }
+locked() { ( flock -x -w 10 9 || { echo '正在应用另一项更改，请稍后再试' >&2; exit 1; }; "$@" ) 9>"$RUN/controller.lock"; }
+# Never log the full UCI config. Only these non-secret options are read here.
+options() {
+    c4=$(cfg campus_iface); f4=$(cfg f50_iface); c6=$(cfg campus_v6); f6=$(cfg f50_v6)
+    m4=$(cfg mode4); m6=$(cfg mode6); cw=$(cfg campus_weight); fw=$(cfg f50_weight)
+    gap=$(cfg interval); enabled=$(cfg enabled)
+}
+# Accept a configured WAN device while unplugged, but do not infer one from its name.
+device() {
+    local val parent
+    val=$(l3 "$1")
+    if ! devname "$val"; then
+        val=$(uc "network.$1.device")
+        case "$val" in @*) parent=${val#@}; name "$parent" || return 1; val=$(l3 "$parent"); [ -n "$val" ] || val=$(uc "network.$parent.device");; esac
+    fi
+    devname "$val" || return 1; printf '%s\n' "$val"
+}
+zone() {
+    local z nets found
+    for z in $(uci -q show firewall | sed -n 's/^firewall\.\([^.=]*\)=zone$/\1/p'); do
+        nets=$(uc "firewall.$z.network"); case " $nets " in *" $1 "*) [ -z "$found" ] || return 1; found=$z;; esac
+    done
+    [ -n "$found" ] && printf '%s\n' "$found"
+}
+bind4() {
+    local iface=$1 z zn item dst d allow=0
+    name "$iface" && [ "$iface" != lan ] && [ "$iface" != loopback ] && [ "$(uc "network.$iface")" = interface ] || return 1
+    z=$(zone "$iface") || return 1; zn=$(uc "firewall.$z.name")
+    [ -n "$zn" ] && [ "$z" != "$zl" ] && [ "$(uc "firewall.$z.masq")" = 1 ] || return 1
+    for item in $(uci -q show firewall | sed -n 's/^firewall\.\([^.=]*\)=forwarding$/\1/p'); do
+        [ "$(uc "firewall.$item.enabled")" = 0 ] && continue
+        [ "$(uc "firewall.$item.src")" = "$lan_zone" ] && [ "$(uc "firewall.$item.dest")" = "$zn" ] && allow=1
+    done
+    [ "$allow" = 1 ] || return 1
+    d=$(device "$iface") && [ "$d" != "$ld" ] && [ "$d" != lo ] || return 1
+    printf '%s\n' "$d"
+}
+# First enable and any changed mwan3 layout require live IPv6 proof. After a
+# successful application the same exact layout may boot with a netifd WAN
+# explicitly down; mwan3 keeps that member offline until its own tracking passes.
+approved_offline() {
+    local dig; [ "$(jf '@.up')" = false ] || return 1
+    [ -s "$STATE/installed.sha" ] && owns_config || return 1
+    dig=$(render | sha256sum | awk '{print $1}')
+    [ "$dig" = "$(cat "$STATE/installed.sha")" ] && [ "$dig" = "$(sha "$ETC/config/mwan3")" ]
+}
+fit6() {
+    local iface=$1 parent=$2 dev=$3 kind=$4 z zone4 n6state ownpd lanpd entry
+    name "$iface" && [ "$(uc "network.$iface")" = interface ] && [ "$(device "$iface")" = "$dev" ] || return 1
+    z=$(zone "$iface") || return 1; zone4=$(zone "$parent"); [ "$z" = "$zone4" ] || return 1
+    n6state=$(nstat "$iface") || return 1
+    if printf '%s' "$n6state" | approved_offline; then
+        [ "$(uc "firewall.$z.masq6")" = 1 ] && return 0
+        # A down native single uplink cannot own a currently advertised GUA.
+        [ "$kind" = single ] && [ -z "$(uc network.lan.ip6addr)" ] &&
+            ! nstat lan | jf '@["ipv6-prefix-assignment"][*].address' | grep -Eq '^[23][[:xdigit:]]{3}:'
+        return $?
+    fi
+    # Dual independent carriers require pre-existing IPv6 masquerading and a usable
+    # non-source-specific default per egress. This software never enables NAT66.
+    if [ "$(uc "firewall.$z.masq6")" = 1 ]; then
+        ip -6 route show table main default dev "$dev" 2>/dev/null | grep -Eq '^default (via|dev|nhid) ' || return 1
+        ip -6 addr show dev "$ld" scope global 2>/dev/null | grep -q 'inet6 ' || return 1
+        return 0
+    fi
+    [ "$kind" = single ] || return 1
+    # Native PD: require a global delegated prefix specifically assigned to LAN.
+    ownpd=$(printf '%s' "$n6state" | jf '@["ipv6-prefix"][*].assigned.lan.address' | grep -E '^[23][[:xdigit:]]{3}:') || return 1
+    lanpd=$(nstat lan | jf '@["ipv6-prefix-assignment"][*].address' | grep -E '^[23][[:xdigit:]]{3}:') || return 1
+    for entry in $lanpd; do printf '%s\n' "$ownpd" | grep -Fx "$entry" >/dev/null || return 1; done
+    [ -z "$(uc network.lan.ip6addr)" ] || return 1
+    ip -6 route show table main default dev "$dev" | grep -q '^default '
+}
+validate() {
+    local kind v zb
+    options
+    [ "$enabled" = 1 ] && mode "$m4" && { [ "$m6" = disabled ] || mode "$m6"; } && number "$cw" 1 100 && number "$fw" 1 100 && number "$gap" 30 3600 || { bad '配置值无效'; return 1; }
+    for v in ip nft iptables ip6tables flock jsonfilter mwan3; do command -v "$v" >/dev/null || { bad "缺少组件：$v"; return 1; }; done
+    [ -x "$MW" ] && [ -r "$HOOK" ] || { bad '请先安装匹配固件的 mwan3 2.x'; return 1; }
+    nft list table inet fw4 >/dev/null 2>&1 || { bad '本插件需要正在运行的 firewall4'; return 1; }
+    if [ "$(uc 'firewall.@defaults[0].flow_offloading')" = 1 ] || [ "$(uc 'firewall.@defaults[0].flow_offloading_hw')" = 1 ]; then bad '请先在防火墙关闭流量分载，否则旧流可能绕过切换'; return 1; fi
+    ld=$(l3 lan); devname "$ld" || { bad 'LAN 尚未就绪'; return 1; }
+    zl=$(zone lan) && lan_zone=$(uc "firewall.$zl.name") || { bad '找不到 LAN 防火墙区域'; return 1; }
+    cd4=$(bind4 "$c4") && fd4=$(bind4 "$f4") && [ "$c4" != "$f4" ] && [ "$cd4" != "$fd4" ] || { bad '请选择两个不同的现有 IPv4 外网接口，启用 NAT 及 LAN 到各自区域的转发'; return 1; }
+    # mwan3 mirrors main-table defaults per device; equal network metrics can
+    # suppress either DHCP default. Do not edit network settings on behalf of user.
+    local cm fm
+    cm=$(uc "network.$c4.metric"); fm=$(uc "network.$f4.metric")
+    number "${cm:-0}" 0 9999 && number "${fm:-0}" 0 9999 && [ "${cm:-0}" != "${fm:-0}" ] || { bad '请先给两条 IPv4 上联设置不同的路由跃点（如 10 和 20）'; return 1; }
+    case "$m6" in disabled) return 0;; campus|f50) kind=single;; *) kind=dual;; esac
+    for v in "$c6" "$f6"; do [ -z "$v" ] || { name "$v" && [ "$v" != "$c4" ] && [ "$v" != "$f4" ]; } || { bad 'IPv6 必须选择独立的逻辑接口'; return 1; }; done
+    [ -z "$c6" ] || [ "$c6" != "$f6" ] || { bad '两个 IPv6 上联不可相同'; return 1; }
+    if wants "$m6" campus; then fit6 "$c6" "$c4" "$cd4" "$kind" || { bad '校园网 IPv6 不满足条件：需要此链路向 LAN 分配公网前缀，双线须已有 NAT66 和独立默认路由'; return 1; }; fi
+    if wants "$m6" f50; then fit6 "$f6" "$f4" "$fd4" "$kind" || { bad 'F50 IPv6 不满足条件：需要此链路向 LAN 分配公网前缀，双线须已有 NAT66 和独立默认路由'; return 1; }; fi
+}
+iface_block() {
+    local net=$1 fam=$2 active=$3 role=$4
+    printf "config interface '%s'\n\toption enabled '%s'\n\toption family 'ipv%s'\n\toption initial_state 'offline'\n" "$net" "$active" "$fam"
+    # Campus v4 is checked by the TLS/portal helper. ICMP alone can pass before authentication.
+    if [ "$active" = 1 ] && [ "$role:$fam" != campus:4 ]; then
+        if [ "$fam" = 4 ]; then printf "\tlist track_ip '223.5.5.5'\n\tlist track_ip '119.29.29.29'\n"; else printf "\tlist track_ip '2400:3200::1'\n\tlist track_ip '2606:4700:4700::1111'\n"; fi
+        printf "\toption reliability '1'\n\toption count '1'\n\toption timeout '2'\n\toption interval '10'\n\toption down '3'\n\toption up '2'\n"
+    fi
+}
+policy_block() {
+    local fam=$1 m=$2 ca=$3 fb=$4 metric role iface weight members='' target
+    if [ "$m" != disabled ]; then
+        for role in campus f50; do
+            wants "$m" "$role" || continue
+            if [ "$role" = campus ]; then iface=$ca; weight=$cw; else iface=$fb; weight=$fw; fi
+            metric=1; case "$m:$role" in campus_first:f50|f50_first:campus) metric=2;; esac
+            printf "config member 'c%s_%s'\n\toption interface '%s'\n\toption weight '%s'\n\toption metric '%s'\n" "$fam" "$role" "$iface" "$weight" "$metric"
+            members="$members c${fam}_${role}"
+        done
+        target="cdw$fam"
+        printf "config policy '%s'\n\toption last_resort 'unreachable'\n" "$target"
+        for iface in $members; do printf "\tlist use_member '%s'\n" "$iface"; done
+    else target=unreachable; fi
+    printf "config rule 'cdw_lan%s'\n\toption src_iface 'lan'\n\toption family 'ipv%s'\n\toption proto 'all'\n\toption use_policy '%s'\n" "$fam" "$fam" "$target"
+}
+render() {
+    local a=0 b=0
+    printf "# Managed by campus-dualwan. Disable in LuCI to restore.\nconfig globals 'globals'\n\toption mmx_mask '0x3F00'\n\toption source_routing '1'\n"
+    if wants "$m4" campus || wants "$m6" campus; then a=1; fi
+    if wants "$m4" f50; then b=1; fi
+    iface_block "$c4" 4 "$a" campus; iface_block "$f4" 4 "$b" f50
+    if wants "$m6" campus; then iface_block "$c6" 6 1 campus; fi
+    if wants "$m6" f50; then iface_block "$f6" 6 1 f50; fi
+    policy_block 4 "$m4" "$c4" "$f4"; policy_block 6 "$m6" "$c6" "$f6"
+}
+# The upstream stop operation clears tables 1..60 and priorities 1000..3999.
+# Refuse to invoke it if there is another routing owner here (e.g. Tailscale table 52).
+routing_safe() {
+    local fam allowed specs i n d ff mask pref rules routes
+    for fam in 4 6; do
+        specs=''; i=0
+        if "$MW" running >/dev/null 2>&1; then
+            for n in $(uci -q show mwan3 | sed -n 's/^mwan3\.\([^.=]*\)=interface$/\1/p'); do
+                i=$((i+1)); [ "$(uc "mwan3.$n.family")" = "ipv$fam" ] && [ "$(uc "mwan3.$n.enabled")" = 1 ] || continue
+                d=$(device "$n"); devname "$d" || continue
+                specs="$specs $i:$d"
+            done
+        fi
+        rules=$(ip -N -"$fam" rule list) && routes=$(ip -N -"$fam" route show table all) || return 1
+        allowed=0; "$MW" running >/dev/null 2>&1 && allowed=1
+        printf '%s\n' "$rules" | awk -v specs="$specs" -v up="$allowed" '
+          function hex(s,  k,j,v){s=tolower(s); if(substr(s,1,2)!="0x")return s+0;s=substr(s,3);v=0;for(k=1;k<=length(s);k++){j=index("0123456789abcdef",substr(s,k,1)); if(!j)return -1;v=v*16+j-1}return v}
+          BEGIN{n=split(specs, ss," ");for(i=1;i<=n;i++){split(ss[i],pair,":"); if(pair[1]!="") dev[pair[1]]=pair[2]}}
+          {p=$1+0; r=""; for(i=2;i<=NF;i++){if($i=="proto" || $i=="protocol")break; r=r (r?" ":"") $i}
+           if(p>=1000 && p<=3999){
+             ok=0
+             if(up && p==2061 && (r=="from all fwmark 0x3d00/0x3f00 blackhole" || r=="from all fwmark 0x3d00/0x3f00 6"))ok=1
+             if(up && p==2062 && (r=="from all fwmark 0x3e00/0x3f00 unreachable" || r=="from all fwmark 0x3e00/0x3f00 7"))ok=1
+             for(i in dev){m=sprintf("0x%x/0x3f00",i*256)
+               if(p==1000+i && r=="from all iif " dev[i] " lookup " i)ok=1
+               if(p==2000+i && r=="from all fwmark " m " lookup " i)ok=1
+               if(p==3000+i && (r=="from all fwmark " m " unreachable" || r=="from all fwmark " m " 7"))ok=1}
+             if(!ok || seen[p]++)exit 1; next
+           }
+           for(i=1;i<NF;i++){
+             if(($i=="lookup" || $i=="table") && $(i+1)~/^[0-9]+$/ && $(i+1)>0 && $(i+1)+0<=60)exit 1
+             if($i=="fwmark"){n=split($(i+1),f,"/");mask=n==1?4294967295:hex(f[2]); if(int(mask/256)%64)exit 1}
+           }
+          }' || return 1
+        # mwan3 copies main-table routes. Refuse unrecognised destinations/nexthops
+        # even inside an interface's usual table ID; never flush someone else's table.
+        printf '%s\n' "$routes" | awk -v specs="$specs" '
+          BEGIN{n=split(specs,s," ");for(i=1;i<=n;i++){split(s[i],a,":");owned[a[1]]=1}}
+          NF {t=254; d=""; gw=""; src=""; k=$1
+            if(k~/^(local|broadcast|blackhole|unreachable|prohibit|throw|anycast|multicast)$/)k=k " " $2
+            for(i=1;i<NF;i++){if($i=="table")t=$(i+1);if($i=="dev")d=$(i+1);if($i=="via")gw=$(i+1);if($i=="from")src=$(i+1)}
+            key=k "|" d "|" gw "|" src
+            if(t==254 || t=="main")main[key]=1
+            else if(t~/^[0-9]+$/ && t+0>0 && t+0<=60){if(!owned[t])exit 1; used[key]=1}}
+          END{for(k in used)if(!main[k])exit 1}' || return 1
+    done
+}
+guard_set() {
+    # Install a transaction/selection guard only on LAN forwarding out the two managed
+    # uplinks. Scope excludes router OUTPUT and wireless/LAN device configuration.
+    local file=$1 exists=0
+    if nft list table inet campus_dualwan >/dev/null 2>&1; then
+        [ -f "$RUN/guard" ] && nft list chain inet campus_dualwan cdw_forward >/dev/null 2>&1 || return 1
+        exists=1
+    fi
+    { [ "$exists" = 0 ] || echo 'delete table inet campus_dualwan'; [ ! -s "$file" ] || cat "$file"; } >"$RUN/batch"
+    if [ -s "$RUN/batch" ]; then nft -f "$RUN/batch" >/dev/null || return 1; fi
+    cp "$file" "$RUN/guard"
+}
+# Keep only the actual directly attached private gateway (typically the F50 UI)
+# reachable through the unselected uplink. Never exempt a whole RFC1918 block.
+gateway4() {
+    local d=$1 gw
+    gw=$(ip -4 route show table main default dev "$d" | awk '$1=="default" && $2=="via" {print $3; exit}')
+    case "$gw" in ''|*[!0-9.]*) return 1;; esac
+    printf '%s\n' "$gw" | awk -F. 'NF==4 && ($1==10 || ($1==172 && $2>=16 && $2<=31) || ($1==192 && $2==168)) {ok=1;for(i=1;i<=4;i++)if($i!~/^[0-9]+$/ || $i>255)ok=0} END {exit !ok}' || return 1
+    ip -4 route get "$gw" oif "$d" | awk -v d="$d" -v g="$gw" '$1==g {for(i=1;i<NF;i++){if($i=="via")exit 1; if($i=="dev" && $(i+1)==d)ok=1}} END{if(!ok)exit 1}' || return 1
+    printf '%s\n' "$gw"
+}
+guard_file() {
+    local kind=$1 family m other
+    printf 'table inet campus_dualwan {\n chain cdw_forward {\n type filter hook forward priority -5; policy accept;\n'
+    for family in 4 6; do
+        if [ "$family" = 4 ]; then m=$m4; nf=ipv4; else m=$m6; nf=ipv6; fi
+        case "$kind:$m" in
+            full:*|*:disabled) printf ' iifname "%s" oifname { "%s", "%s" } meta nfproto %s counter drop\n' "$ld" "$cd4" "$fd4" "$nf";;
+            *:campus|*:f50) [ "$m" = campus ] && other=$fd4 || other=$cd4
+                local gw=''
+                if [ "$family" = 4 ]; then gw=$(gateway4 "$other"); fi
+                if [ -n "$gw" ]; then
+                    printf ' iifname "%s" oifname "%s" meta nfproto ipv4 ip daddr != %s counter drop\n' "$ld" "$other" "$gw"
+                else printf ' iifname "%s" oifname "%s" meta nfproto %s counter drop\n' "$ld" "$other" "$nf"; fi;;
+        esac
+    done
+    printf ' }\n}\n'
+}
+owns_config() {
+    local digest; digest=$(sha "$ETC/config/mwan3"); [ "${#digest}" = 64 ] || return 1
+    [ "$digest" = "$(cat "$STATE/installed.sha" 2>/dev/null)" ] ||
+        [ "$digest" = "$(cat "$STATE/next.sha" 2>/dev/null)" ]
+}
+stock_config() { [ -s "$ETC/config/mwan3" ] && [ "$(sha "$ETC/config/mwan3")" = "$STOCK" ]; }
+putconfig() { cp -p "$1" "$ETC/config/.campus-dualwan-new" && mv -f "$ETC/config/.campus-dualwan-new" "$ETC/config/mwan3"; }
+postcheck() {
+    local f t rules mark family ld
+    ld=$(l3 lan); devname "$ld" || return 1
+    for f in 4 6; do
+        t=iptables; [ "$f" = 4 ] || t=ip6tables
+        rules=$("$t" -w 2 -t mangle -S mwan3_rules 2>/dev/null) || return 1
+        "$t" -w 2 -t mangle -C PREROUTING -j mwan3_hook >/dev/null 2>&1 || return 1
+        if [ "$f:$m6" != 6:disabled ]; then mark="-j mwan3_policy_cdw$f"
+        else mark='-j MARK --set-xmark 0x3e00/0x3f00'; fi
+        printf '%s\n' "$rules" | awk -v d="$ld" -v j="$mark" '
+            index(" " $0 " "," -i "d" ") && index(" " $0 " "," "j" ") {ok=1}
+            END{exit !ok}' || return 1
+        ip -"$f" rule list | grep -F 'fwmark 0x3e00/0x3f00' | grep -q unreachable || return 1
+    done
+}
+apply_locked() {
+    local first=0 was=0 old="$RUN/before" empty="$RUN/empty" err
+    options
+    [ "$enabled" = 1 ] || { [ "$enabled" = 0 ] && restore_locked; return $?; }
+    validate || return 1
+    for cmd in iptables ip6tables; do "$cmd" -V 2>/dev/null | grep -q 'nf_tables' || { bad '需要与 firewall4 匹配的 iptables-nft / ip6tables-nft'; return 1; }; done
+    [ ! -L "$ETC/config/mwan3" ] && [ -z "$(uci -q changes mwan3)" ] || { bad 'mwan3 有未提交修改或配置为符号链接，不覆盖'; return 1; }
+    if [ -d "$STATE" ]; then owns_config || { bad 'mwan3 已被其他程序修改；保留现状和原始备份'; return 1; }
+    else stock_config || { bad '只接管未经修改的官方 mwan3 默认配置，不覆盖自定义配置'; return 1; }; first=1; fi
+    render >"$RUN/candidate" || return 1
+    guard_file active >"$RUN/active.guard" || return 1
+    if [ "$first" = 0 ] && cmp -s "$RUN/candidate" "$ETC/config/mwan3" && "$MW" running >/dev/null 2>&1 && postcheck; then
+        guard_set "$RUN/active.guard" || { bad '防火墙保护规则未安装'; return 1; }; note '已应用；仅管理 LAN 转发的新连接'; return 0
+    fi
+    routing_safe || { bad '路由表、优先级或 mark 与 mwan3 冲突，已保留现有配置'; return 1; }
+    cp -p "$ETC/config/mwan3" "$old" || return 1
+    "$MW" running >/dev/null 2>&1 && was=1
+    : >"$empty"; if [ -f "$RUN/guard" ]; then cp "$RUN/guard" "$RUN/old.guard"; else : >"$RUN/old.guard"; fi
+    if [ "$first" = 1 ]; then
+        mkdir "$STATE" && cp -p "$old" "$STATE/original" && printf '%s\n' "$was" >"$STATE/was_running" && sha "$old" >"$STATE/installed.sha" || { bad '无法保存原始 mwan3 配置'; return 1; }
+    fi
+    guard_file full >"$RUN/transition" && guard_set "$RUN/transition" || { if [ "$first" = 1 ]; then clean_state; fi; bad '不能安装过渡期转发保护，未应用'; return 1; }
+    err=''
+    [ "$was" = 0 ] || "$MW" stop >/dev/null 2>&1 || err=1
+    if [ -z "$err" ]; then sha "$RUN/candidate" >"$STATE/next.sha" && putconfig "$RUN/candidate" && "$MW" start >/dev/null 2>&1 && postcheck && guard_set "$RUN/active.guard" && mv "$STATE/next.sha" "$STATE/installed.sha" || err=1; fi
+    if [ -n "$err" ]; then
+        # Never clear unrelated policy routing if the environment changed mid-transaction.
+        if routing_safe && { ! "$MW" running >/dev/null 2>&1 || "$MW" stop >/dev/null 2>&1; } &&
+           putconfig "$old" && { [ "$was" = 0 ] || "$MW" start >/dev/null 2>&1; } && guard_set "$RUN/old.guard"; then
+            rm -f "$STATE/next.sha"; [ "$first" = 0 ] || clean_state
+            bad '应用检查失败，上一份配置已恢复'
+        else bad '回滚未完成；已保留备份和转发保护，请用 LAN 管理页面排查'; fi
+        return 1
+    fi
+    note '已应用；仅管理 LAN 转发的新连接'
+}
+clean_state() { rm -f "$STATE/original" "$STATE/was_running" "$STATE/installed.sha" "$STATE/next.sha"; rmdir "$STATE"; }
+restore_locked() {
+    [ -d "$STATE" ] || return 0
+    owns_config && [ -s "$STATE/original" ] && [ -z "$(uci -q changes mwan3)" ] || { bad '发现外部修改，未覆盖；原始备份保留'; return 1; }
+    [ "$(sha "$STATE/original")" = "$STOCK" ] && routing_safe || { bad '原始备份或现有策略路由不符合恢复条件'; return 1; }
+    cp -p "$ETC/config/mwan3" "$RUN/before" || return 1
+    local prev=0; "$MW" running >/dev/null 2>&1 && prev=1
+    sha "$STATE/original" >"$STATE/next.sha" || return 1
+    if { [ "$prev" = 0 ] || "$MW" stop >/dev/null 2>&1; } && putconfig "$STATE/original" &&
+       { [ "$(cat "$STATE/was_running")" != 1 ] || "$MW" start >/dev/null 2>&1; } &&
+       { : >"$RUN/empty"; guard_set "$RUN/empty"; }; then
+        clean_state && note '已恢复启用前的 mwan3 配置' && return 0
+    fi
+    if routing_safe && { ! "$MW" running >/dev/null 2>&1 || "$MW" stop >/dev/null 2>&1; } && putconfig "$RUN/before" && { [ "$prev" = 0 ] || "$MW" start >/dev/null 2>&1; }; then
+        rm -f "$STATE/next.sha"; bad '还原失败，已回到上一份托管配置'
+    else bad '还原未完成，请通过 LAN 检查备份'; fi
+    return 1
+}
+authstate() { printf '%s\n' "$1" >"$RUN/auth.tmp" && mv "$RUN/auth.tmp" "$RUN/auth"; }
+guarded_login() (
+    local forced=$1 orig=$2 generation=$3
+    flock -s -n 8 && flock -s -n 9 || return 11
+    options
+    [ "$enabled" = 1 ] && [ "$c4" = "$orig" ] && [ "$generation" = "$(sha "$ETC/config/campus_dualwan")" ] && owns_config &&
+        { wants "$m4" campus || wants "$m6" campus; } &&
+        { [ "$forced" = 1 ] || [ "$(cfg auto_login)" = 1 ]; } || return 13
+    "$AUTH" login "$c4"
+) 8>>"$RPCGUARD" 9>>"$RUN/controller.lock"
+rpc_idle() ( flock -s -n 8 ) 8>>"$RPCGUARD"
+publish_health() (
+    local target=$1 generation=$2 iface=$3 current dev action
+    flock -s -n 8 || return 0
+    [ "$generation" = "$(sha "$ETC/config/campus_dualwan")" ] && owns_config || return 0
+    current=$(cat "$MWRUN/iface_state/$iface" 2>/dev/null)
+    [ -n "$current" ] && [ "$current" != "$target" ] || return 0
+    dev=$(l3 "$iface"); devname "$dev" || return 0
+    [ "$target" = online ] && action=connected || action=disconnected
+    ACTION=$action INTERFACE=$iface DEVICE=$dev sh "$HOOK" >/dev/null 2>&1
+) 8>>"$RPCGUARD"
+tick() {
+    local manual=0 rc result now retry delay target generation
+    rpc_idle || return 0
+    generation=$(sha "$ETC/config/campus_dualwan")
+    options
+    [ "$enabled" = 1 ] && owns_config || return 0
+    if ! wants "$m4" campus && ! wants "$m6" campus; then rm -f "$RUN/login"; authstate '未选用校园网'; return 0; fi
+    [ ! -f "$RUN/login" ] || { manual=1; rm -f "$RUN/login"; }
+    now=$(cut -d. -f1 /proc/uptime)
+    if "$AUTH" check "$c4" >/dev/null 2>&1; then rc=0; else rc=$?; fi
+    rpc_idle && [ "$generation" = "$(sha "$ETC/config/campus_dualwan")" ] || return 0
+    if [ "$rc" = 10 ] && { [ "$manual" = 1 ] || [ "$(cfg auto_login)" = 1 ]; }; then
+        retry=$(cat "$RUN/retry" 2>/dev/null); case "$retry" in ''|*[!0-9]*) retry=0;; esac
+        if [ "$manual" = 1 ] || [ "$now" -ge "$retry" ]; then
+            # The RPC writer obtains this same advisory lock before editing UCI.
+            # Don't send credentials concurrently with a change of uplink or account.
+            if guarded_login "$manual" "$c4" "$generation" >/dev/null 2>&1; then rc=0; else rc=$?; fi
+            if [ "$rc" != 0 ]; then
+                delay=$(cat "$RUN/backoff" 2>/dev/null); case "$delay" in ''|*[!0-9]*) delay=30;; esac
+                delay=$((delay*2)); [ "$delay" -le 1800 ] || delay=1800
+                [ "$rc" != 12 ] || delay=1800
+                printf '%s\n' "$delay" >"$RUN/backoff"; printf '%s\n' "$((now+delay))" >"$RUN/retry"
+            fi
+        fi
+    fi
+    target=offline
+    case "$rc" in
+        0) authstate '外网 HTTPS 验证通过'; target=online; rm -f "$RUN/retry" "$RUN/backoff";;
+        10) authstate '需要校园网认证';;
+        12) authstate '认证未通过，已延后重试';;
+        13) authstate '凭据、配置或认证页不匹配';;
+        *) authstate '外网未验证，未因超时提交密码';;
+    esac
+    locked publish_health "$target" "$generation" "$c4"
+}
+queue_login() {
+    options
+    [ "$enabled" = 1 ] && owns_config && { wants "$m4" campus || wants "$m6" campus; } || { bad '未启用校园网策略'; return 1; }
+    : >"$RUN/login"
+}
+active_path() {
+    local fam=$1 cmd
+    [ "$fam" = 4 ] && cmd=iptables || cmd=ip6tables
+    if [ "$fam" = 6 ] && [ "$m6" = disabled ]; then printf '已阻止 LAN 经两条上联转发 IPv6'; return; fi
+    "$cmd" -w 2 -t mangle -S "mwan3_policy_cdw$fam" 2>/dev/null | awk -v c="$c4" -v c6="$c6" -v f="$f4" -v f6="$f6" '
+        /--comment "/ {split($0,a,"\""); split(a[2],m," "); if(m[2]~/^[0-9]+$/ && m[3]~/^[0-9]+$/ && m[3]>0) {
+            if(!total)total=m[3]; if(m[1]==c || m[1]==c6)cw=m[2]; else if(m[1]==f || m[1]==f6)fw=m[2]}}
+        END {if(cw && fw)printf "校园网 %d%% / F50 %d%%",int(cw*100/total+0.5),100-int(cw*100/total+0.5); else if(cw)printf "校园网"; else if(fw)printf "F50"; else printf "无已验证可用出口"}'
+}
+status_json() {
+    options
+    local v4 v6 a detail updated
+    if [ "$enabled" = 1 ] && owns_config && "$MW" running >/dev/null 2>&1; then
+        v4=$(active_path 4); v6=$(active_path 6)
+    else v4='未托管'; v6='未托管'; fi
+    if [ "$v4" != '未托管' ]; then
+        if ! nft list chain inet campus_dualwan cdw_forward >/dev/null 2>&1 || ! postcheck; then
+            v4='规则异常，未确认出口'; v6='规则异常，未确认出口'
+        fi
+    fi
+    a=$(cat "$RUN/auth" 2>/dev/null); detail=$(cat "$RUN/detail" 2>/dev/null); updated=$(date '+%Y-%m-%d %H:%M:%S')
+    . /usr/share/libubox/jshn.sh
+    json_init; json_add_string v4 "$v4"; json_add_string v6 "$v6"; json_add_string auth "${a:-未检测}"
+    json_add_string detail "${detail:-未更改线路}"; json_add_string updated "$updated"; json_dump
+}
+run_service() {
+    local now next=0 rnext=0 gap ok=0
+    # A running daemon is started by procd only when explicitly enabled. Reconcile
+    # after boot; writing UCI/firewall/network is not part of the polling loop.
+    while [ "$(cfg enabled)" = 1 ]; do
+        now=$(cut -d. -f1 /proc/uptime); gap=$(cfg interval); number "$gap" 30 3600 || gap=30
+        if [ "$ok" = 0 ] && [ "$now" -ge "$rnext" ] && rpc_idle; then
+            if locked apply_locked; then ok=1; fi
+            rnext=$((now+60))
+        fi
+        if [ "$ok" = 1 ] && { [ "$now" -ge "$next" ] || [ -f "$RUN/login" ]; }; then
+            # Keep long (but individually bounded) outbound checks outside the apply
+            # lock. Credential helper rebinds and rechecks every time before a POST.
+            tick; next=$((now+gap))
+        fi
+        sleep 2
+    done
+}
+case "${1-}" in
+    status) status_json;;
+    apply) prep && locked apply_locked || exit 1
+        rm -f "$RUN/login" "$RUN/backoff" "$RUN/retry"
+        if [ "$(cfg enabled)" = 1 ]; then "$SELF" enabled >/dev/null 2>&1 || "$SELF" enable || exit 1; "$SELF" running >/dev/null 2>&1 || "$SELF" start; fi;;
+    boot) prep && locked apply_locked;;
+    login) prep && locked queue_login;;
+    tick) prep && tick;;
+    run) prep && run_service;;
+    stop) prep && locked restore_locked;;
+    *) echo 'usage: campus-dualwan apply|status|login|stop' >&2; exit 2;;
+esac

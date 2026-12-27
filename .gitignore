@@ -1,0 +1,8 @@
+/dist/
+/build/
+*.ipk
+*.apk
+*.tar.gz
+*.tar.zst
+__pycache__/
+*.pyc

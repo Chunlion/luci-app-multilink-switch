@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Compare a real SDK-built ipk/apk with the checked-out install tree."""
+import io
+import pathlib
+import re
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+PKG = "luci-app-campus-dualwan"
+ROOT = pathlib.Path(__file__).resolve().parents[1] / "root"
+CFG = "etc/config/campus_dualwan"
+
+
+def check(files, modes, conffiles, deps):
+    expected = {p.relative_to(ROOT).as_posix(): p for p in ROOT.rglob("*") if p.is_file()}
+    assert len(expected) >= 6, "incomplete source tree"
+    for path, obj in expected.items():
+        assert not obj.is_symlink(), path
+        if path.startswith(("etc/init.d/", "usr/libexec/")):
+            assert obj.stat().st_mode & 0o111, f"source not executable: {path}"
+        assert files[path] == obj.read_bytes(), path
+        mode = 0o600 if path == CFG else (0o755 if obj.stat().st_mode & 0o111 else 0o644)
+        assert modes[path] == mode, (path, modes[path], mode)
+    unexpected = {p for p in files if p not in expected and not p.startswith("lib/apk/packages/")}
+    assert not unexpected, unexpected
+    assert ("/" + CFG) in conffiles.splitlines(), conffiles
+    assert b"option enabled '0'" in files[CFG], "enabled by default"
+    for _field, value in re.findall(rb"(?m)^\s*option[ \t]+(username|password)[ \t]+([^\r\n]+)", files[CFG]):
+        assert value.strip() in (b"''", b'""'), "nonempty credential in package"
+    # Runtime prerequisites are intentionally not built as SDK target packages.
+    required = re.search(r"^  DEPENDS:=(.*)$", (ROOT.parent / "Makefile").read_text(), re.M)[1].split()
+    assert {v.removeprefix("+") for v in required} <= deps, deps
+    assert "mwan3" not in deps, "installing this UI must not auto-install/start mwan3"
+    print(f"{len(expected)} packaged files matched, conffiles, permissions and dependencies OK")
+
+
+def ipk(p):
+    def flat(t):
+        result = {}
+        for m in t:
+            if m.isfile():
+                name = m.name.removeprefix("./")
+                assert not name.startswith("/") and ".." not in name.split("/")
+                assert name not in result, name
+                result[name] = (t.extractfile(m).read(), m.mode)
+        return result
+
+    with tarfile.open(p) as t:
+        outer = flat(t)
+    with tarfile.open(fileobj=io.BytesIO(outer["control.tar.gz"][0])) as t:
+        ctrl = flat(t)
+    with tarfile.open(fileobj=io.BytesIO(outer["data.tar.gz"][0])) as t:
+        content = flat(t)
+    assert b"default_postinst" in ctrl["postinst"][0]
+    assert b"/etc/init.d/rpcd reload" in ctrl["postinst-pkg"][0], "RPC plugin not refreshed"
+    data = ctrl["control"][0].decode()
+    assert f"Package: {PKG}\n" in data and "Architecture: all\n" in data, data
+    deps = set(re.search(r"^Depends: (.+)$", data, re.M)[1].split(", "))
+    check({n: x[0] for n, x in content.items()}, {n: x[1] for n, x in content.items()},
+          ctrl["conffiles"][0].decode(), deps)
+
+
+def apk(p, binpath, keys):
+    cmd = [binpath, "--keys-dir", str(pathlib.Path(keys).resolve())]
+    subprocess.run([*cmd, "verify", p], check=True)
+    data = subprocess.check_output([*cmd, "adbdump", p], text=True)
+    assert f"  name: {PKG}\n" in data and "  arch: noarch\n" in data, data[:500]
+    for hook in ("post-install", "post-upgrade"):
+        body = re.search(rf"^  {hook}: \|\n((?:    [^\n]*\n)+)", data, re.M)
+        assert body and "/etc/init.d/rpcd reload" in body[1], f"{hook}: RPC plugin not refreshed"
+    deps = set(re.findall(r"^    - (\S+)$", data.split("  depends:", 1)[1].split("  provides:", 1)[0], re.M))
+    with tempfile.TemporaryDirectory() as d:
+        subprocess.run([*cmd, "extract", "--no-chown", "--destination", d, p], check=True)
+        dst = pathlib.Path(d)
+        content = {a.relative_to(dst).as_posix(): a for a in dst.rglob("*") if a.is_file()}
+        check({n: a.read_bytes() for n, a in content.items()},
+              {n: stat.S_IMODE(a.stat().st_mode) for n, a in content.items()},
+              content[f"lib/apk/packages/{PKG}.conffiles"].read_text(), deps)
+
+
+if __name__ == "__main__":
+    pkg = pathlib.Path(sys.argv[1]).resolve()
+    if pkg.suffix == ".ipk":
+        ipk(pkg)
+    elif pkg.suffix == ".apk":
+        apk(pkg, sys.argv[2], sys.argv[3])
+    else:
+        sys.exit("expected .apk or .ipk")

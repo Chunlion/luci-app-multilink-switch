@@ -1,0 +1,8 @@
+{
+  "admin/network/campus-dualwan": {
+    "title": "校园网与 F50",
+    "order": 85,
+    "action": { "type": "view", "path": "campus-dualwan" },
+    "depends": { "acl": [ "luci-app-campus-dualwan" ] }
+  }
+}

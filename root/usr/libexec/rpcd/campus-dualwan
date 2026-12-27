@@ -1,0 +1,181 @@
+#!/usr/bin/ucode
+'use strict';
+import * as fs from 'fs';
+import { cursor } from 'uci';
+
+const CFG='campus_dualwan', FILE='/etc/config/campus_dualwan';
+const STAGE='/etc/config/.campus-dualwan-stage', LOCK='/var/lock/campus-dualwan-rpc.lock';
+const GUARD='/var/lock/campus-dualwan-rpc.guard', CLI='/usr/libexec/campus-dualwan';
+const fields=['enabled','auto_login','mode4','mode6','campus_iface','f50_iface',
+	'campus_v6','f50_v6','campus_weight','f50_weight','interval','portal_ip','username'];
+const modes=['campus','f50','campus_first','f50_first','balance'];
+const verbs={get:{},status:{},apply:{config:{},password_action:'',password:''},login:{}};
+const fail=(msg)=>({ok:false,message:msg});
+const ok=(msg)=>({ok:true,message:msg});
+function interfaces(u) {
+	let names=[];
+	u.foreach('network','interface', (s) => {
+		let n=s['.name'];
+		if (match(n,/^[A-Za-z_][A-Za-z0-9_]{0,14}$/) && !s['.anonymous'] &&
+		    n!='lan' && n!='loopback') push(names,n);
+	});
+	return sort(names);
+}
+function privateConfig() {
+	let s=fs.lstat(FILE);
+	return s && s.type=='file' && s.uid===0 && s.gid===0 && !(s.mode & 077) && s.size<=65536;
+}
+function get() {
+	if (!privateConfig()) return fail('请确认插件配置属于 root，且仅 root 可读写。');
+	let u=cursor(), o=u.get_all(CFG,'main');
+	if (!o) return fail('缺少校园网插件的配置文件。');
+	let v={};
+	for (let k in fields) {
+		let val=o[k] ?? '';
+		if (k=='enabled' || k=='auto_login') v[k]=(val=='1');
+		else if (k=='interval' || k=='campus_weight' || k=='f50_weight') v[k]=int(val);
+		else v[k]=val;
+	}
+	v.has_password=!!length(o.password ?? '');
+	return {config:v,interfaces:interfaces(u)};
+}
+function status() {
+	let out={}, p=fs.popen(CLI+' status 2>/dev/null','r');
+	if (p) {
+		let raw=p.read(8193), ret=p.close();
+		if (ret===0 && length(raw)<=8192) {
+			let st=json(raw);
+			for (let k in ['v4','v6','auth','detail','updated'])
+				if (type(st[k])=='string' && length(st[k])<=512) out[k]=st[k];
+		}
+	}
+	return out;
+}
+function textok(s,maxlen) {
+	return type(s)=='string' && length(s)<=maxlen && index(s,'\x00')<0 && !match(s,/[[:cntrl:]]/);
+}
+function private4(s) {
+	if (type(s)!='string' || !match(s,/^[0-9.]+$/)) return false;
+	let a=split(s,'.');
+	if (length(a)!=4) return false;
+	for (let b in a) if (!match(b,/^(0|[1-9][0-9]{0,2})$/) || int(b)>255) return false;
+	return a[0]=='10' || (a[0]=='192' && a[1]=='168') || (a[0]=='172' && +a[1]>=16 && +a[1]<=31);
+}
+function check(v,action,pw) {
+	if (type(v)!='object' || length(keys(v))!=length(fields)) return '配置字段不完整，请刷新页面。';
+	for (let k in fields) if (!(k in v)) return '配置包含未知字段，请刷新页面。';
+	if (type(v.enabled)!='bool' || type(v.auto_login)!='bool' || index(modes,v.mode4)<0 ||
+	    (v.mode6!='disabled' && index(modes,v.mode6)<0)) return '出口策略无效。';
+	for (let k in ['campus_weight','f50_weight','interval']) {
+		if (type(v[k])!='int' || v[k]<(k=='interval'?30:1) || v[k]>(k=='interval'?3600:100))
+			return '权重应为 1–100，检查间隔应为 30–3600 秒。';
+	}
+	if (!private4(v.portal_ip)) return '请输入校园网认证服务器的私有 IPv4 地址。';
+	if (!textok(v.username,128) || !textok(pw,256) || index(['keep','set','clear'],action)<0 ||
+	    (action=='set') != !!length(pw)) return '账号或密码设置无效。';
+	let ns=interfaces(cursor());
+	for (let k in ['campus_iface','f50_iface','campus_v6','f50_v6']) {
+		let n=v[k];
+		if (type(n)!='string' || (length(n) && !match(n,/^[A-Za-z_][A-Za-z0-9_]{0,14}$/)))
+			return '接口名称无效。';
+		if (v.enabled && length(n) && index(ns,n)<0) return '接口不存在，请刷新后重新选择。';
+	}
+	if (v.enabled && (!v.campus_iface || !v.f50_iface || v.campus_iface==v.f50_iface))
+		return '请选择两个不同的上联网口。';
+	return '';
+}
+function writePrivate(path,data) {
+	let f=fs.open(path,'we',0600);
+	if (!f) return false;
+	let n=f.write(data), done=f.close();
+	return n===length(data) && done && fs.chmod(path,0600);
+}
+function cleanStage() {
+	fs.unlink(STAGE+'/delta/'+CFG);
+	fs.rmdir(STAGE+'/delta');
+	fs.unlink(STAGE+'/'+CFG);
+	fs.rmdir(STAGE);
+}
+function stage(old,v,action,pw) {
+	cleanStage();
+	if (!fs.mkdir(STAGE,0700) || !fs.mkdir(STAGE+'/delta',0700) || !writePrivate(STAGE+'/'+CFG,old)) return false;
+	let u=cursor(STAGE,STAGE+'/delta');
+	if (!u.get(CFG,'main')) return false;
+	for (let k in fields) {
+		let val=type(v[k])=='bool'?(v[k]?'1':'0'):sprintf('%s',v[k]);
+		if ((u.get(CFG,'main',k) ?? '')==val) continue;
+		if (val=='') { if (!u.delete(CFG,'main',k)) return false; }
+		else if (!u.set(CFG,'main',k,val)) return false;
+	}
+	if (action=='set' && !u.set(CFG,'main','password',pw)) return false;
+	if (action=='clear' && u.get(CFG,'main','password')!=null && !u.delete(CFG,'main','password')) return false;
+	return u.commit(CFG) && fs.chmod(STAGE+'/'+CFG,0600);
+}
+function apply(req) {
+	let v=req.config, action=req.password_action, pw=req.password;
+	let reason=check(v,action,pw); if (reason) return fail(reason);
+	// A kernel advisory lock is released even when rpcd times out. The
+	// marker tells the auth loop to avoid reading not-yet-accepted settings.
+	let guard=fs.open(GUARD,'ae',0600);
+	if (!guard || !guard.lock('xn')) return fail('另一个设置请求正在处理，请稍后再试。');
+	let result, old, swapped=false;
+	try {
+		fs.unlink(LOCK+'/pid'); fs.rmdir(LOCK);
+		if (!fs.mkdir(LOCK,0700) || !writePrivate(LOCK+'/pid',fs.readlink('/proc/self')+'\n'))
+			die('lock');
+		let changes=cursor().changes(CFG);
+		if (!privateConfig()) die('file');
+		if (changes && length(keys(changes))) { result=fail('此插件有其他未提交的 UCI 改动，请先处理。'); }
+		else {
+			old=fs.readfile(FILE);
+			if (old==null || !stage(old,v,action,pw) || !fs.rename(STAGE+'/'+CFG,FILE)) die('stage');
+			swapped=true;
+			if (system(CLI+' apply >/dev/null 2>&1')!==0) {
+				let detail;
+				try { detail=status().detail; } catch (_) {}
+				result=fail(detail ? '未应用：'+detail : '未应用，请检查线路、mwan3 和防火墙设置。');
+			} else { result=ok(v.enabled?'已保存，并应用出口策略。':'已保存，插件未接管线路。'); }
+		}
+	} catch (_) { result=fail('未能安全写入或应用配置，请核对文件权限和可用空间。'); }
+	if (!result.ok && swapped) {
+		// CLI is responsible for rolling back its mwan3 and firewall state.
+		// Restore only this app's own config, without committing other UCI edits.
+		if (!writePrivate(STAGE+'/'+CFG,old) || !fs.rename(STAGE+'/'+CFG,FILE))
+			result=fail('恢复旧配置失败，请检查路由器存储后再继续。');
+	}
+	cleanStage(); fs.unlink(LOCK+'/pid'); fs.rmdir(LOCK); guard.close();
+	return result;
+}
+function readBody() {
+	let body=fs.stdin.read(8193);
+	if (!body || length(body)>8192) die('input');
+	return body;
+}
+function transaction() {
+	let req=json(readBody());
+	if (type(req)!='object') return fail('提交内容无效。');
+	for (let k in keys(req)) if (index(['config','password','password_action','ubus_rpc_session'],k)<0)
+		return fail('请求中存在未知字段。');
+	return apply(req);
+}
+function main() {
+	if (ARGV[0]=='transaction' && length(ARGV)==1) return transaction();
+	if (ARGV[0]=='list' && length(ARGV)==1) return verbs;
+	if (ARGV[0]!='call' || length(ARGV)!=2 || !(ARGV[1] in verbs)) return fail('无效操作。');
+	if (ARGV[1]=='get') return get();
+	if (ARGV[1]=='status') return status();
+	if (ARGV[1]=='login') {
+		return system(CLI+' login >/dev/null 2>&1')===0 ? ok('已请求检查校园网认证，请查看状态。') : fail('未开始认证，请检查已应用的线路和账号设置。');
+	}
+	// rpcd kills only its immediate child at its deadline. The transaction
+	// worker owns the lock, config swap, CLI wait and rollback as one lifetime.
+	// Credentials cross stdin only. A timeout or disconnected LuCI browser
+	// cannot interrupt an in-progress save. The worker emits the sole reply.
+	let body=readBody(), worker=fs.popen('exec /usr/libexec/rpcd/campus-dualwan transaction','w');
+	if (!worker) return fail('无法启动设置事务。');
+	let sent=worker.write(body);
+	if (sent!==length(body)) { worker.close(); exit(1); }
+	worker.close(); exit(0);
+}
+try { print(sprintf('%J\n',main())); }
+catch (_) { print(sprintf('%J\n',fail('无法读取设置或状态，请检查插件是否完整安装。'))); }
