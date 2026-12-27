@@ -102,7 +102,7 @@ class NativeLockPath(unittest.TestCase):
 
     def test_apply_rejects_lock_symlink_regular_and_dangling_without_external_mutation(self):
         lock = self.t / "runtime" / "lock" / "campus-dualwan-rpc.lock"
-        outside = self.t / "outside"
+        outside = self.t / "runtime" / "external"
         outside.mkdir()
         marker = outside / "marker"
         pid = outside / "pid"
