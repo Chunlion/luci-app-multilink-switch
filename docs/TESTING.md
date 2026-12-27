@@ -61,7 +61,7 @@ OPENWRT_ROOTFS=/path/to/rootfs CDW_BROWSER_TESTS=1 CDW_UBUS_TESTS=1 CDW_NETNS_TE
 
 ## Watchdog / monitor characterization（simulation）
 
-**现场阻断项：** 当前模拟会同时切换 UCI 配置与 ubus 的 `l3_device`（例如 eth1 → usb0）。watchdog 会发现活动保护表的身份摘要不匹配并报警，但不会移除旧表或自动迁移到新设备；旧表不覆盖新设备，仍构成 fail-open 风险。在完成真实 R3G/F50 验证并实现明确的身份失配保护前，不应把 watchdog 描述为可自愈或可自动迁移。
+**现场阻断项：** 当前模拟会同时切换 UCI 配置与 ubus 的 `l3_device`（例如 eth1 → usb0）。若活动保护表仍由插件拥有，watchdog 会在一次 nft 事务中替换为不引用任一 WAN 的 forwarding `policy drop` quarantine，并阻止认证；外部或未拥有的表只记录保护状态未确认且保持原字节不变。该模拟不等同于 R3G/F50 实机验证，不能据此承诺 USB 枚举稳定性、nft 事务行为或自动恢复时延。
 
 `tests/test_watchdog_characterization.py` 在一次成功 `apply` 后注入运行时故障，并把 deterministic evidence 和 fail-closed 契约固定下来；它不修改运行时代码，也不把模拟结果当成 R3G/F50 现场验收：
 
