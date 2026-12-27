@@ -201,7 +201,7 @@ class RpcdRpcGuardContract(unittest.TestCase):
             body = functions.get(name, "")
             self.assertTrue(body, f"missing rpcd {name}()")
             delegated = any(
-                re.search(rf"(?:^|\s){re.escape(helper)}(?:\s|$)", body)
+                re.search(rf"\b{re.escape(helper)}\s*\(", body)
                 for helper in open_helpers
             )
             self.assertTrue(
@@ -215,7 +215,7 @@ class RpcdRpcGuardContract(unittest.TestCase):
             for offset in offsets:
                 before = body[:offset]
                 delegated = any(
-                    re.search(rf"(?:^|\s){re.escape(helper)}(?:\s|$)", before)
+                    re.search(rf"\b{re.escape(helper)}\s*\(", before)
                     for helper in proof_helpers
                     if helper != name
                 )
