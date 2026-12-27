@@ -44,6 +44,9 @@ class ViewContract(unittest.TestCase):
         self.assertIsNotNone(helper)
         self.assertIn("t('设置读取超时，请刷新重试。')", view)
         self.assertIn("t('状态读取失败，不代表线路断网。')", view)
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node unavailable for executable translation contract')
         script = """'use strict';
 %s
 delete global._;
@@ -53,7 +56,7 @@ if (t('status copy') !== 'translated:status copy') process.exit(2);
 global._ = null;
 if (t('unknown') !== 'unknown') process.exit(3);
 """ % helper.group(0)
-        subprocess.run([shutil.which('node'), '-e', script], check=True)
+        subprocess.run([node, '-e', script], check=True)
 
     def test_scoped_acl_and_menu(self):
         acl = json.loads((PROJ/'root/usr/share/rpcd/acl.d/luci-app-campus-dualwan.json').read_text())
