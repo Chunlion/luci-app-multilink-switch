@@ -103,7 +103,7 @@ class Core(unittest.TestCase):
         for key,value in dict(ETC='etc',RUN='run',STATE='state',MW='bin/mwaninit',SELF='bin/owninit',AUTH='bin/auth',HOOK='hook',MWRUN='mwrun',RPCLOCK='rpclock',RPCGUARD='rpcguard').items():
             import re
             code=re.sub(r'^'+key+r'=.*$',key+'='+shlex.quote(str(self.t/value)),code,flags=re.M)
-        helper=self.t/'jshn'; helper.write_text('json_init() { : >"$T/json"; }; json_add_string() { printf "%s=%s\\n" "$1" "$2" >>"$T/json"; }; json_dump() { cat "$T/json"; }')
+        helper=self.t/'jshn'; helper.write_text('json_init() { : >"$T/json"; }; json_add_string() { printf "%s=%s\n" "$1" "$2" >>"$T/json"; }; json_dump() { cat "$T/json"; }')
         code=code.replace('/usr/share/libubox/jshn.sh', str(helper))
         self.scr=self.t/'cdw'; self.scr.write_text(code); self.scr.chmod(0o755)
         (self.t/'hook').write_text('echo "$ACTION $INTERFACE" >> "$T/hooks"')
@@ -226,10 +226,10 @@ class Core(unittest.TestCase):
         self.cli('apply')
         main_route = (
             'default via 192.168.0.1 dev eth1 metric 20 '
-            'proto dhcp scope global src 192.168.0.2\\n'
+            'proto dhcp scope global src 192.168.0.2\n'
         )
         foreign = self.t / 'foreign_tables'
-        foreign.write_text(main_route + table_route + '\\n')
+        foreign.write_text(main_route + table_route + '\n')
         before = (
             self.stock.read_bytes(),
             (self.t / 'nft').read_bytes(),
