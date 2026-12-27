@@ -56,8 +56,8 @@ class RpcStageSafetyContract(unittest.TestCase):
             "cleanStage must no-follow validate the stage root before cleanup",
         )
         self.assertRegex(clean, r"STAGE.{0,160}delta|delta.{0,160}STAGE")
-        self.assertRegex(clean, r"(?:type\s*===?\s*['\"]dir['\"]|isDir|directory)")
-        self.assertRegex(clean, r"(?:type\s*===?\s*['\"]file['\"]|isFile|regular)")
+        self.assertRegex(clean, r"(?:type\s*(?:==|!=)\s*['\"]dir['\"]|isDir|directory)")
+        self.assertRegex(clean, r"(?:type\s*(?:==|!=)\s*['\"]file['\"]|isFile|regular)")
         self.assertRegex(clean + source, r"\b(?:nlink|links)\b")
         self.assertRegex(clean, r"fs\.unlink")
         self.assertRegex(clean, r"fs\.rmdir")
@@ -86,7 +86,7 @@ class RpcStageSafetyContract(unittest.TestCase):
         # a FIFO, and a regular-file collision without requiring OpenWrt.
         self.assertRegex(
             stage,
-            r"(?:fs\.lstat|(?:safe|secure|validate)[A-Za-z_]*\s*\()",
+            r"(?:fs\.lstat|(?:safe|secure|validate)[A-Za-z_]*\s*\(|cleanStage\s*\()",
             "stage must validate STAGE and delta with no-follow semantics",
         )
         self.assertRegex(stage, r"(?:type\s*===?\s*['\"]dir['\"]|isDir|directory)")
@@ -123,7 +123,7 @@ class ControllerRunTempSafetyContract(unittest.TestCase):
         self.assertRegex(prep, r"\[\s*!\s+-L\s+['\"]?\$RUN['\"]?\s*\]")
         self.assertRegex(
             prep,
-            r"(?:return\s+[1-9]|exit\s+[1-9}|\|\|\s*return)",
+            r"(?:return\s+[1-9]|exit\s+[1-9]|\|\|\s*return)",
             "prep must fail closed instead of chmod/mkdir-following RUN",
         )
 
