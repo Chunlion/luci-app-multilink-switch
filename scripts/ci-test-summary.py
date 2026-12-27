@@ -14,6 +14,21 @@ from collections import Counter
 
 PATTERNS = ("test_*.py", "review_*.py")
 
+CAPABILITY_MARKERS = {
+    "browser": ("browser", "playwright", "chromium"),
+    "network_namespace": ("network namespaces", "netns"),
+    "openwrt_rootfs": ("openwrt_rootfs", "rootfs"),
+    "ubus": ("ubus", "af_unix"),
+}
+
+
+def capability_for(reason: str) -> str | None:
+    lowered = reason.lower()
+    for name, markers in CAPABILITY_MARKERS.items():
+        if any(marker in lowered for marker in markers):
+            return name
+    return None
+
 
 def run_pattern(pattern: str) -> unittest.TestResult:
     suite = unittest.defaultTestLoader.discover("tests", pattern=pattern)
@@ -59,6 +74,7 @@ def main() -> int:
             + f" pattern={pattern}"
         )
 
+    optional_skips = Counter()
     for pattern, result in results:
         for test, reason in getattr(result, "skipped", ()):
             print(
@@ -69,6 +85,9 @@ def main() -> int:
                     sort_keys=True,
                 )
             )
+            capability = capability_for(reason)
+            if capability:
+                optional_skips[capability] += 1
 
     print(
         "UNIT_TEST_SUMMARY "
@@ -82,11 +101,14 @@ def main() -> int:
             "unexpected_successes",
         ))
     )
-    print(
-        "UNIT_TEST_OPTIONAL_CAPABILITIES "
-        "status=see_UNIT_TEST_SKIP_records "
-        "note=skipped_tests_are_not_counted_as_passed"
-    )
+    if optional_skips:
+        for name, skipped in sorted(optional_skips.items()):
+            print(
+                "UNIT_TEST_OPTIONAL_CAPABILITY "
+                f"name={name} status=skipped tests={skipped}"
+            )
+    else:
+        print("UNIT_TEST_OPTIONAL_CAPABILITIES status=none_skipped")
 
     return int(
         any(
