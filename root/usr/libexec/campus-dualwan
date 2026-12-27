@@ -19,6 +19,24 @@ nstat() { ubus call "network.interface.$1" status 2>/dev/null; }
 jf() { jsonfilter -e "$1" 2>/dev/null; }
 l3() { nstat "$1" | jf '@.l3_device'; }
 sha() { sha256sum "$1" 2>/dev/null | awk '{print $1}'; }
+# State proof files must be private, regular, single-link files. A symlink,
+# hardlink, directory, FIFO, or missing stat utility is never trusted.
+regular_artifact() {
+    local links
+    [ -e "$1" ] && [ ! -L "$1" ] && [ -f "$1" ] || return 1
+    command -v stat >/dev/null 2>&1 || return 1
+    links=$(stat -c '%h' "$1" 2>/dev/null) || return 1
+    case "$links" in ''|*[!0-9]*) return 1;; esac
+    [ "$links" -eq 1 ]
+}
+state_artifacts_safe() {
+    local path
+    for path in "$STATE/original" "$STATE/was_running" "$STATE/installed.sha" "$STATE/next.sha"; do
+        if [ -e "$path" ] || [ -L "$path" ]; then
+            regular_artifact "$path" || return 1
+        fi
+    done
+}
 name() { case "$1" in ''|[0-9]*|*[!A-Za-z0-9_]*) return 1;; esac; [ "${#1}" -le 15 ]; }
 devname() { case "$1" in ''|-*|*[!A-Za-z0-9_.-]*) return 1;; esac; [ "${#1}" -le 15 ]; }
 number() { case "$1" in ''|0[0-9]*|*[!0-9]*) return 1;; esac; [ "${#1}" -le 4 ] && [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]; }
@@ -361,6 +379,7 @@ guard_file() {
 }
 owns_config() {
     [ ! -L "$ETC/config/mwan3" ] && [ -f "$ETC/config/mwan3" ] || return 1
+    state_artifacts_safe || return 1
     local digest; digest=$(sha "$ETC/config/mwan3"); [ "${#digest}" = 64 ] || return 1
     [ "$digest" = "$(cat "$STATE/installed.sha" 2>/dev/null)" ] ||
         [ "$digest" = "$(cat "$STATE/next.sha" 2>/dev/null)" ]
@@ -409,8 +428,9 @@ save_original() {
         printf '%s\n' "$STOCK" >"$tmp/installed.sha" && mv "$tmp" "$STATE"
 }
 valid_backup() {
-    [ ! -L "$STATE" ] && [ ! -L "$STATE/original" ] &&
-        [ "$(sha "$STATE/original")" = "$STOCK" ] || return 1
+    [ ! -L "$STATE" ] && [ -d "$STATE" ] || return 1
+    state_artifacts_safe || return 1
+    [ "$(sha "$STATE/original")" = "$STOCK" ] || return 1
     case "$(cat "$STATE/was_running" 2>/dev/null)" in 0|1) return 0;; *) return 1;; esac
 }
 # If power failed just after the config rename, preserve its ownership
@@ -509,7 +529,10 @@ apply_locked() {
     fi
     note '已应用；仅管理 LAN 转发的新连接'
 }
-clean_state() { rm -f "$STATE/original" "$STATE/was_running" "$STATE/installed.sha" "$STATE/next.sha"; rmdir "$STATE"; }
+clean_state() {
+    rm -f "$STATE/original" "$STATE/was_running" "$STATE/installed.sha" "$STATE/next.sha" || return 1
+    rmdir "$STATE" || return 1
+}
 restore_locked() {
     local prev=0
     if [ -e "$STATE.new" ] || [ -L "$STATE.new" ]; then
@@ -533,8 +556,12 @@ restore_locked() {
        { [ "$(cat "$STATE/was_running")" != 1 ] || "$MW" start >/dev/null 2>&1; } &&
        unchanged "$STATE/original" && : >"$RUN/empty" && guard_set "$RUN/empty"; then
         rm -f "$RUN/identity_fault" "$RUN/quarantine"
-        clean_state && note '已恢复启用前的 mwan3 配置'
-        return 0
+        if clean_state; then
+            note '已恢复启用前的 mwan3 配置'
+            return 0
+        fi
+        bad '还原已完成，但托管状态清理失败；请检查状态目录'
+        return 1
     fi
     if rollback "$RUN/before" "$prev"; then
         bad '还原失败，已回到上一份托管配置'
