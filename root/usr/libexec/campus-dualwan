@@ -750,7 +750,10 @@ tick() (
     # Refresh the owned forwarding guard before evaluating the authentication
     # gate. A postcheck failure must block probes/logins without skipping guard
     # maintenance for an otherwise healthy generation.
-    if ! locked refresh_guard || ! ready; then
+    # Validate the restore proof before any guard refresh. An invalid
+    # generation must not be allowed to quarantine or rewrite live forwarding
+    # rules while it is already unable to restore the previous configuration.
+    if ! recovery_ready || ! locked refresh_guard || ! ready; then
         rm -f "$RUN/login" "$RUN/auth_time"
         authstate '配置、接口或保护规则有变，请检查后重新应用'
         return 0
