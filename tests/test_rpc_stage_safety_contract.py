@@ -1,9 +1,9 @@
 """Always-on security contracts for rpcd staging and controller temp files.
 
-These tests intentionally stay independent of an OpenWrt rootfs.  The
+These tests intentionally stay independent of an OpenWrt rootfs. The
 production paths are writable by rpcd/controller processes, so a symlink,
 hardlink, FIFO, or foreign directory must be rejected before any unlink,
-rename, redirection, or copy.  A future implementation may choose its helper
+rename, redirection, or copy. A future implementation may choose its helper
 names, but it must expose the checks in the source and propagate failures.
 """
 from __future__ import annotations
@@ -20,23 +20,23 @@ CONTROLLER = PROJ / "root/usr/libexec/campus-dualwan"
 
 def _ucode_function(source: str, name: str) -> str:
     """Return a ucode function through the next top-level function."""
-    start_match = re.search(rf"(?m)^function {re.escape(name)}\\s*\\(", source)
+    start_match = re.search(rf"(?m)^function {re.escape(name)}\s*\(", source)
     if not start_match:
         raise AssertionError(f"missing ucode function {name}()")
     tail = source[start_match.end() :]
-    next_match = re.search(r"(?m)^function [A-Za-z_][A-Za-z0-9_]*\\s*\\(", tail)
+    next_match = re.search(r"(?m)^function [A-Za-z_][A-Za-z0-9_]*\s*\(", tail)
     return tail[: next_match.start()] if next_match else tail
 
 
 def _shell_function(source: str, name: str) -> str:
     """Return a shell function through the next top-level function."""
     start_match = re.search(
-        rf"(?m)^{re.escape(name)}\\(\\)\\s*\\{{\\s*$", source
+        rf"(?m)^{re.escape(name)}\(\)\s*\{{\s*$", source
     )
     if not start_match:
         raise AssertionError(f"missing shell function {name}()")
     tail = source[start_match.end() :]
-    next_match = re.search(r"(?m)^[A-Za-z_][A-Za-z0-9_]*\\(\\)\\s*\\{{\\s*$", tail)
+    next_match = re.search(r"(?m)^[A-Za-z_][A-Za-z0-9_]*\(\)\s*\{\s*$", tail)
     return tail[: next_match.start()] if next_match else tail
 
 
@@ -47,33 +47,33 @@ class RpcStageSafetyContract(unittest.TestCase):
         stage = _ucode_function(source, "stage")
 
         # Every destructive path (STAGE, delta, and the four known artifacts)
-        # must be inspected with lstat or an equivalent no-follow helper.  The
+        # must be inspected with lstat or an equivalent no-follow helper. The
         # implementation must distinguish directories from regular files and
         # reject multi-link artifacts before unlink/rmdir.
         self.assertRegex(
             clean,
-            r"(?:fs\\.lstat|(?:safe|secure|validate)[A-Za-z_]*\\s*\\()",
+            r"(?:fs\.lstat|(?:safe|secure|validate)[A-Za-z_]*\s*\()",
             "cleanStage must no-follow validate the stage root before cleanup",
         )
         self.assertRegex(clean, r"STAGE.{0,160}delta|delta.{0,160}STAGE")
-        self.assertRegex(clean, r"(?:type\\s*===?\\s*['\"]dir['\"]|isDir|directory)")
-        self.assertRegex(clean, r"(?:type\\s*===?\\s*['\"]file['\"]|isFile|regular)")
-        self.assertRegex(clean + source, r"\\b(?:nlink|links)\\b")
-        self.assertRegex(clean, r"fs\\.unlink")
-        self.assertRegex(clean, r"fs\\.rmdir")
+        self.assertRegex(clean, r"(?:type\s*===?\s*['\"]dir['\"]|isDir|directory)")
+        self.assertRegex(clean, r"(?:type\s*===?\s*['\"]file['\"]|isFile|regular)")
+        self.assertRegex(clean + source, r"\b(?:nlink|links)\b")
+        self.assertRegex(clean, r"fs\.unlink")
+        self.assertRegex(clean, r"fs\.rmdir")
         self.assertRegex(
             clean,
-            r"(?:return\\s+(?:false|null)|die\\s*\\(|throw\\s+)",
+            r"(?:return\s+(?:false|null)|die\s*\(|throw\s+)",
             "unsafe or failed cleanup must fail closed",
         )
 
         # stage() may not ignore an unsafe cleanup result and continue to
-        # mkdir/write.  A no-op call followed by mkdir is the current bug.
+        # mkdir/write. A no-op call followed by mkdir is the current bug.
         self.assertRegex(
             stage,
-            r"(?:if\\s*\\(\\s*!?\\s*cleanStage\\s*\\(|"
-            r"cleanStage\\s*\\(\\s*\\)\\s*\\|\\||"
-            r"!\\s*cleanStage\\s*\\(\\s*\\))",
+            r"(?:if\s*\(\s*!?\s*cleanStage\s*\(|"
+            r"cleanStage\s*\(\s*\)\s*\|\||"
+            r"!\s*cleanStage\s*\(\s*\))",
             "stage must propagate a cleanStage failure",
         )
 
@@ -82,17 +82,17 @@ class RpcStageSafetyContract(unittest.TestCase):
         stage = _ucode_function(source, "stage")
 
         # A pre-existing STAGE or STAGE/delta path must be validated before
-        # mkdir/cursor writes.  This catches a symlink to a foreign directory,
+        # mkdir/cursor writes. This catches a symlink to a foreign directory,
         # a FIFO, and a regular-file collision without requiring OpenWrt.
         self.assertRegex(
             stage,
-            r"(?:fs\\.lstat|(?:safe|secure|validate)[A-Za-z_]*\\s*\\()",
+            r"(?:fs\.lstat|(?:safe|secure|validate)[A-Za-z_]*\s*\()",
             "stage must validate STAGE and delta with no-follow semantics",
         )
-        self.assertRegex(stage, r"(?:type\\s*===?\\s*['\"]dir['\"]|isDir|directory)")
+        self.assertRegex(stage, r"(?:type\s*===?\s*['\"]dir['\"]|isDir|directory)")
         self.assertRegex(
             stage,
-            r"(?:return\\s+false|die\\s*\\(|throw\\s+)",
+            r"(?:return\s+false|die\s*\(|throw\s+)",
             "a malformed stage path must stop before writing",
         )
 
@@ -119,11 +119,11 @@ class ControllerRunTempSafetyContract(unittest.TestCase):
         source = CONTROLLER.read_text(encoding="utf-8")
         prep = _shell_function(source, "prep")
 
-        self.assertRegex(prep, r"\\[ -d \\]\s+['\"]?\\$RUN")
-        self.assertRegex(prep, r"\\[ ! -L \\]\s+['\"]?\\$RUN")
+        self.assertRegex(prep, r"\[ -d \]\s+['\"]?\$RUN")
+        self.assertRegex(prep, r"\[ ! -L \]\s+['\"]?\$RUN")
         self.assertRegex(
             prep,
-            r"(?:return\\s+[1-9]|exit\\s+[1-9}|\\|\\|\\s*return)",
+            r"(?:return\s+[1-9]|exit\s+[1-9}|\|\|\s*return)",
             "prep must fail closed instead of chmod/mkdir-following RUN",
         )
 
@@ -131,11 +131,11 @@ class ControllerRunTempSafetyContract(unittest.TestCase):
         source = CONTROLLER.read_text(encoding="utf-8")
 
         # regular_artifact already documents the desired post-write proof:
-        # regular, non-symlink, single-link.  It must also be applied to RUN
+        # regular, non-symlink, single-link. It must also be applied to RUN
         # temporary files, not only to STATE recovery artifacts.
-        self.assertRegex(source, r"stat\\s+-c ['\"]%h['\"]")
-        self.assertRegex(source, r"regular_artifact\\s+['\"]?\\$RUN/")
-        self.assertRegex(source, r"(?:-L ['\"]?\\$RUN/|lstat.*\\$RUN/)")
+        self.assertRegex(source, r"stat\s+-c ['\"]%h['\"]")
+        self.assertRegex(source, r"regular_artifact\s+['\"]?\$RUN/")
+        self.assertRegex(source, r"(?:-L ['\"]?\$RUN/|lstat.*\$RUN/)")
 
         # These writers currently use shell redirections/cp/mv and therefore
         # must each call the common secure writer or perform an equivalent
@@ -158,7 +158,7 @@ class ControllerRunTempSafetyContract(unittest.TestCase):
     def test_run_temp_names_are_not_directly_followed(self):
         source = CONTROLLER.read_text(encoding="utf-8")
         # Keep the inventory explicit so a later temp file cannot silently
-        # bypass the secure writer.  The marker names are all currently used
+        # bypass the secure writer. The marker names are all currently used
         # before rename/copy into the published RUN state.
         for marker in (
             "detail.tmp",
@@ -181,7 +181,7 @@ class ControllerRunTempSafetyContract(unittest.TestCase):
             )
         self.assertRegex(
             source,
-            r"(?:secure|safe|private|exclusive)[A-Za-z_]*\\s*\\(",
+            r"(?:secure|safe|private|exclusive)[A-Za-z_]*\s*\(",
             "RUN temp creation must go through a named secure helper",
         )
 
