@@ -81,7 +81,8 @@ class StatusReadSafetyContracts(unittest.TestCase):
         for name in RUN_ARTIFACTS_WITH_TRANSIENTS:
             self.assertIn(name, self.inventory)
 
-    @unittest.expectedFailure\n    def test_status_entrypoint_proves_run_before_any_read(self):
+    @unittest.expectedFailure
+    def test_status_entrypoint_proves_run_before_any_read(self):
         """status must fail closed when a pre-existing RUN alias is present."""
         self.assertTrue(
             _status_has_artifact_proof(self.source),
