@@ -11,13 +11,63 @@ case "${1:-}" in
 esac
 repo=$(cd "$(dirname "$0")/.." && pwd)
 name=luci-app-campus-dualwan
+pkg_version=$(sed -n 's/^PKG_VERSION:=//p' "$repo/Makefile" | head -n 1)
+pkg_release=$(sed -n 's/^PKG_RELEASE:=//p' "$repo/Makefile" | head -n 1)
+: "${pkg_version:?PKG_VERSION is missing from $repo/Makefile}"
+: "${pkg_release:?PKG_RELEASE is missing from $repo/Makefile}"
+if ! source_commit=$(git -C "$repo" rev-parse HEAD 2>/dev/null); then
+  echo "Refusing to build: source directory is not a Git checkout" >&2
+  exit 1
+fi
+source_status=$(git -C "$repo" status --porcelain=v1 --untracked-files=all)
+if [[ -n "$source_status" ]]; then
+  echo "Refusing to build from a dirty source tree; commit or remove local changes first" >&2
+  printf '%s\n' "$source_status" >&2
+  exit 1
+fi
+source_clean=true
+if ! source_date_epoch=$(git -C "$repo" show -s --format=%ct "$source_commit"); then
+  echo "Refusing to build: cannot determine the source commit timestamp" >&2
+  exit 1
+fi
+if [[ ! "$source_date_epoch" =~ ^[0-9]+$ ]]; then
+  echo "Refusing to build: source commit timestamp is not a Unix epoch" >&2
+  exit 1
+fi
+if [[ -n "${SOURCE_DATE_EPOCH:-}" && "$SOURCE_DATE_EPOCH" != "$source_date_epoch" ]]; then
+  echo "Refusing to build: SOURCE_DATE_EPOCH does not match source commit timestamp" >&2
+  exit 1
+fi
+export SOURCE_DATE_EPOCH="$source_date_epoch"
 archive="immortalwrt-sdk-${version}-ramips-mt7621_gcc-${gcc}_musl.Linux-x86_64.tar.zst"
 url="https://downloads.immortalwrt.org/releases/$version/targets/ramips/mt7621/$archive"
 cache="${SDK_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/campus-dualwan}"
 mkdir -p "$cache" "$repo/dist"
 cache=$(cd "$cache" && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/campus-dualwan-sdk.XXXXXXXX")
-trap 'rm -rf -- "$work"' EXIT
+publish=$(mktemp -d "$repo/dist/.${version}.publish.XXXXXXXX")
+version_dir="$repo/dist/$version"
+backup_root=
+backup=
+cleanup() {
+  rc=$?
+  if (( rc != 0 )) && [[ -n "$backup" ]] &&
+     [[ -e "$backup" || -L "$backup" ]] &&
+     [[ ! -e "$version_dir" && ! -L "$version_dir" ]]; then
+    if ! mv -- "$backup" "$version_dir"; then
+      echo "Failed to restore the previous build at $version_dir" >&2
+      rc=1
+    fi
+  fi
+  rm -rf -- "$work" "$publish"
+  if [[ -n "$backup_root" ]]; then
+    rm -rf -- "$backup_root"
+  fi
+  exit "$rc"
+}
+trap cleanup EXIT
+backup_root=$(mktemp -d "$repo/dist/.${version}.backup.XXXXXXXX")
+backup="$backup_root/old"
 export LC_ALL=C
 
 verify_archive() {
@@ -67,6 +117,29 @@ python3 "$repo/tests/check_package.py" "${check_args[@]}"
   if [[ $ext == apk ]]; then sha256sum "$package" keys/*.pem >SHA256SUMS
   else sha256sum "$package" >SHA256SUMS; fi
 )
-mkdir -p "$repo/dist/$version"
-cp -R "$out/." "$repo/dist/$version/"
+package_sha256=$(sha256sum "$out/$package" | awk '{print $1}')
+cat >"$publish/BUILDINFO" <<EOF
+format=1
+source_commit=$source_commit
+package_name=$name
+package_version=$pkg_version
+package_release=$pkg_release
+sdk_archive=$archive
+sdk_url=$url
+sdk_sha256=$digest
+package_file=$package
+package_sha256=$package_sha256
+clean=$source_clean
+source_date_epoch=$source_date_epoch
+EOF
+cp -R "$out/." "$publish/"
+# Publish only after all checks and metadata generation succeeded. Move the
+# previous directory aside first so a failed switch can restore it without loss.
+if [[ -e "$version_dir" || -L "$version_dir" ]]; then
+  mv -- "$version_dir" "$backup"
+fi
+if ! mv -- "$publish" "$version_dir"; then
+  echo "Failed to switch the new build into $version_dir" >&2
+  exit 1
+fi
 printf 'Built and checked: %s/dist/%s/%s\n' "$repo" "$version" "$package"
