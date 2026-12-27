@@ -106,23 +106,31 @@ jobs:
   browser:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.browser_tests }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - name: Install pinned Playwright and Chromium
+      - name: Install pinned Playwright and Chromium in isolated venv
         run: |
-          python3 -m pip install --user playwright==1.52.0
-          python3 -m playwright install --with-deps chromium
-          chromium_bin="$(python3 -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
+          sudo apt-get update
+          sudo apt-get install -y python3-venv
+          python3 -m venv .venv
+          . .venv/bin/activate
+          python -m pip install playwright==1.52.0
+          python -m playwright install --with-deps chromium
+          chromium_bin="$(.venv/bin/python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
           test -x "$chromium_bin"
           echo "CHROMIUM_BIN=$chromium_bin" >> "$GITHUB_ENV"
+          echo "BROWSER_PYTHON=$GITHUB_WORKSPACE/.venv/bin/python" >> "$GITHUB_ENV"
       - name: Verify browser test environment
         run: |
           set -euo pipefail
-          command -v python3 >/dev/null
-          python3 -c 'import playwright'
+          command -v "${BROWSER_PYTHON:?Browser virtualenv Python was not exported}"
+          "$BROWSER_PYTHON" -c 'import playwright'
           test -x "${CHROMIUM_BIN:?Playwright Chromium path was not exported}"
-          echo "BROWSER_TEST_ENV playwright=1.52.0 chromium=$CHROMIUM_BIN"
+          "$BROWSER_PYTHON" -m playwright --version
+          echo "BROWSER_TEST_ENV playwright=1.52.0 chromium=$CHROMIUM_BIN python=$BROWSER_PYTHON"
       - name: Run BrowserView dynamic tests
         env:
           CDW_BROWSER_TESTS: '1'
-        run: python3 -m unittest tests.test_ui_rpc.BrowserView -v
+        run: |
+          "$BROWSER_PYTHON" -m unittest tests.test_ui_rpc.BrowserView -v
