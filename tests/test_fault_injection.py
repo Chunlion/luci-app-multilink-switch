@@ -294,7 +294,7 @@ esac
         # to report health or proceed to authentication.
         self.assertTrue((self.t / "restore-failed").exists())
         self.assertEqual(self.stock.read_bytes(), previous)
-        self.assertEqual((self.t / "nft").read_bytes(), guard)
+        self.assertEqual((self.t / "nft").read_bytes(), previous_nft)
         self.assertEqual((self.t / "run/guard").read_bytes(), previous_run_guard)
         self.assertEqual((self.t / "run/guard.live").read_bytes(), previous_run_live)
         self.assertTrue((self.t / "run/identity_fault").exists())
