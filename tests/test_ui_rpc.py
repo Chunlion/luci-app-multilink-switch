@@ -47,8 +47,14 @@ class ViewContract(unittest.TestCase):
         self.assertIn('设置读取超时，请刷新重试', view)
         self.assertIn('controls.enabled.checked', view)
         self.assertIn("root.setAttribute('aria-busy'", view)
+        self.assertIn('let activeCleanup = null;', view)
+        self.assertIn("document.removeEventListener('visibilitychange'", view)
+        self.assertIn("window.removeEventListener('focus'", view)
+        self.assertIn("poll.remove(pollEntry)", view)
+        self.assertIn('if (!force && (busy || actionInFlight))', view)
+        self.assertIn("busy || actionInFlight ? 'true' : 'false'", view)
         self.assertIn("id:'cdw-message'", view)
-        self.assertIn("await refresh(true)", view)
+        self.assertIn("refresh(true);", view)
         self.assertIn('STATUS_TIMEOUT_MS', view)
         self.assertIn('ACTION_TIMEOUT_MS', view)
         self.assertIn('actionInFlight', view)
@@ -246,7 +252,7 @@ class BrowserView(unittest.TestCase):
                 page.evaluate("""() => {
                   window.calls=[];window.saved=null;window.ro=false;
                   window.view={extend:x=>x};window.L={hasViewPermission:()=>!window.ro,resource:()=> 'data:text/css,'};
-                  window.poll={add:()=>{}};window.rpc={declare:d=>async(...args)=>{
+                  window.poll={entries:[],add:cb=>{window.poll.entries.push(cb);return cb;},remove:cb=>{window.poll.entries=window.poll.entries.filter(x=>x!==cb);}};window.rpc={declare:d=>async(...args)=>{
                     window.calls.push(d.method);
                     if(d.method==='get')return {config:window.fixture,revision:'initial',interfaces:['campus','wwan','campus6','wwan6']};
                     if(d.method==='status')return {v4:'校园网',v6:'阻止外网',auth:'已认证',detail:'<not-html>',campus:'接口未就绪',f50:'已获取地址和默认路由',checked:'12:00'};
@@ -258,6 +264,7 @@ class BrowserView(unittest.TestCase):
                 page.evaluate("(s)=>window.app=Function(s)()",VIEW.read_text())
                 page.evaluate("async()=>document.body.append(window.app.render(await window.app.load()))")
                 self.assertEqual(page.locator('#cdw-password').input_value(),'')
+                self.assertEqual(page.evaluate('window.poll.entries.length'),1)
                 self.assertIn('已保存',page.locator('#cdw-password').get_attribute('placeholder'))
                 self.assertEqual(page.locator('not-html').count(),0)
                 self.assertFalse(page.locator('#cdw-campus_weight').is_visible())
@@ -304,6 +311,7 @@ class BrowserView(unittest.TestCase):
                 page.wait_for_function("document.querySelector('[role=alert]').textContent.includes('未应用')"); self.assertTrue(page.locator('button[type=submit]').is_enabled())
                 page.evaluate("async()=>{document.body.replaceChildren();window.ro=true;calls.length=0;document.body.append(app.render(await app.load()));}")
                 self.assertEqual(page.evaluate('calls'),['status'])
+                self.assertEqual(page.evaluate('window.poll.entries.length'),1)
                 self.assertEqual(page.locator('input').count(),0)
                 page.close()
             browser.close()
