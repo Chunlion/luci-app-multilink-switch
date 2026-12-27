@@ -89,7 +89,7 @@ class RpcStageSafetyContract(unittest.TestCase):
             r"(?:fs\.lstat|(?:safe|secure|validate)[A-Za-z_]*\s*\(|cleanStage\s*\()",
             "stage must validate STAGE and delta with no-follow semantics",
         )
-        self.assertRegex(stage, r"(?:type\s*===?\s*['\"]dir['\"]|isDir|directory)")
+        self.assertRegex(stage, r"(?:type\s*(?:==|!=)\s*['\"]dir['\"]|isDir|directory)")
         self.assertRegex(
             stage,
             r"(?:return\s+false|die\s*\(|throw\s+)",
