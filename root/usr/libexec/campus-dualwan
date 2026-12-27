@@ -529,10 +529,22 @@ apply_locked() {
     fi
     note '已应用；仅管理 LAN 转发的新连接'
 }
-clean_state() {
+clean_state() (
+    local path entry
+    # Preflight unknown entries before removing any ownership proof. Keep all
+    # recovery artifacts intact when a foreign file prevents directory cleanup.
+    set +f
+    for path in "$STATE"/* "$STATE"/.[!.]* "$STATE"/..?*; do
+        [ -e "$path" ] || [ -L "$path" ] || continue
+        entry=${path##*/}
+        case "$entry" in
+            original|was_running|installed.sha|next.sha) ;;
+            *) return 1;;
+        esac
+    done
     rm -f "$STATE/original" "$STATE/was_running" "$STATE/installed.sha" "$STATE/next.sha" || return 1
     rmdir "$STATE" || return 1
-}
+)
 restore_locked() {
     local prev=0
     if [ -e "$STATE.new" ] || [ -L "$STATE.new" ]; then
