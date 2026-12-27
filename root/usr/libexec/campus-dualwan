@@ -871,8 +871,9 @@ refresh_guard() {
     fi
     guard_file active | private_write "$RUN/renew.guard" && guard_set "$RUN/renew.guard"
 }
-tick() (
+tick_inner() {
     local manual=0 rc now retry generation attempted=0 waiting=0
+    exec 7>>"$RUN/probe.lock" || return 0
     flock -x -n 7 && flock -s -n 8 || return 0
     options
     [ "$enabled" = 1 ] || { safe_remove_all "$RUN/login" "$RUN/auth_time"; return 0; }
