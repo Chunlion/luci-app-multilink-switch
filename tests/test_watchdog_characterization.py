@@ -238,6 +238,32 @@ class WatchdogCharacterization(test_core.Core):
         self.assertIn("# active br-lan wan eth9", restored)
         self.assertNotIn("cdw_quarantine", restored)
 
+    def test_quarantine_marker_without_owned_live_table_is_not_reported_as_isolated(self):
+        self.change(mode4="campus")
+        self.cli("apply")
+        self.replace_uci_f50_device("eth9")
+        self.run_steady_monitor_once()
+        self.assertIn("已隔离", self.cli("status").stdout)
+
+        # Simulate an external rewrite after the marker was published. The
+        # marker must not make status claim isolation when ownership is gone.
+        (self.t / "nft").write_text("table inet campus_dualwan { chain external { } }\n")
+        status = self.cli("status").stdout
+        self.assertIn("保护状态未确认", status)
+        self.assertNotIn("接口身份异常，已隔离", status)
+
+    def test_quarantine_marker_without_live_table_is_not_reported_as_isolated(self):
+        self.change(mode4="campus")
+        self.cli("apply")
+        self.replace_uci_f50_device("eth9")
+        self.run_steady_monitor_once()
+        self.assertIn("已隔离", self.cli("status").stdout)
+
+        (self.t / "nft").unlink()
+        status = self.cli("status").stdout
+        self.assertIn("保护状态未确认", status)
+        self.assertNotIn("接口身份异常，已隔离", status)
+
     def test_disabled_tick_does_not_quarantine_or_touch_guard(self):
         self.change(mode4="campus")
         self.cli("apply")
@@ -279,6 +305,61 @@ class WatchdogCharacterization(test_core.Core):
 
         self.assertIn("ip daddr != 192.168.0.1", (self.t / "nft").read_text())
         self.assertNotIn("规则异常", self.cli("status").stdout)
+
+    def replace_nft_live_failure(self):
+        script = r"""#!/bin/sh
+case "$*" in
+  'list table inet fw4') exit 0 ;;
+  '-s list table inet campus_dualwan')
+    count=$(cat "$T/live-count" 2>/dev/null || echo 0)
+    count=$((count + 1))
+    printf '%s\n' "$count" >"$T/live-count"
+    if [ -f "$T/fail-live-once" ] && [ "$count" -ge 2 ]; then
+      rm -f "$T/fail-live-once"
+      exit 1
+    fi
+    sed '/^delete table/d' "$T/nft"
+    ;;
+  'list table inet campus_dualwan'|'list chain inet campus_dualwan cdw_forward') [ -s "$T/nft" ] ;;
+  '-f '*)
+    if grep -q '^table inet campus_dualwan' "$2"; then
+      cp "$2" "$T/nft"
+    else
+      : >"$T/nft"
+    fi
+    ;;
+esac
+"""
+        path = self.bin / "nft"
+        if path.is_symlink():
+            path.unlink()
+        path.write_text(script)
+        path.chmod(0o755)
+
+    def test_refresh_guard_snapshot_failure_restores_previous_guard(self):
+        self.change(mode4="campus")
+        (self.t / "no-route").touch()
+        self.cli("apply")
+        previous_nft = (self.t / "nft").read_bytes()
+        previous_guard = (self.t / "run/guard").read_bytes()
+
+        (self.t / "no-route").unlink()
+        self.replace_nft_live_failure()
+        (self.t / "fail-live-once").touch()
+        self.run_steady_monitor_once()
+
+        # refresh_guard must not strand the candidate table when its live
+        # snapshot fails. The previously proven nft and guard files remain
+        # byte-identical, and authentication is fail-closed for this tick.
+        self.assertEqual((self.t / "nft").read_bytes(), previous_nft)
+        self.assertEqual((self.t / "run/guard").read_bytes(), previous_guard)
+        self.assertIn("配置、接口或保护规则有变", (self.t / "run/auth").read_text())
+        self.assertFalse((self.t / "run/identity_fault").exists())
+
+        # The one-shot fault is consumed, so a subsequent tick can safely
+        # commit the refreshed guard without starting a second service loop.
+        self.cli("tick")
+        self.assertIn("ip daddr != 192.168.0.1", (self.t / "nft").read_text())
 
 
 if __name__ == "__main__":
