@@ -292,5 +292,74 @@ class LifecycleStateIntegrity(test_core.Core):
         self.assert_apply_rejects_state_new("partial")
 
 
+    def assert_stop_rejects_artifact_alias(self, name, kind):
+        self.cli("apply")
+        artifact = self.t / "state" / name
+        payload = artifact.read_bytes()
+        external = None
+        if kind == "symlink":
+            external = self.t / ("external-" + name + "-symlink")
+            external.write_bytes(payload)
+            artifact.unlink()
+            artifact.symlink_to(external)
+        elif kind == "hardlink":
+            external = self.t / ("external-" + name + "-hardlink")
+            external.write_bytes(payload)
+            artifact.unlink()
+            os.link(external, artifact)
+        elif kind == "directory":
+            artifact.unlink()
+            artifact.mkdir()
+            (artifact / "sentinel").write_bytes(b"non-regular artifact\n")
+        else:
+            raise AssertionError("unknown artifact kind: " + kind)
+
+        before = self.snapshot_owned_paths((external,) if external else ())
+        self.cli("stop", False)
+        self.assert_snapshot_unchanged(before)
+        if external is not None:
+            self.assertEqual(external.read_bytes(), payload)
+        if kind == "directory":
+            self.assertTrue(artifact.is_dir())
+
+    def test_stop_rejects_symlinked_installed_digest(self):
+        self.assert_stop_rejects_artifact_alias("installed.sha", "symlink")
+
+    def test_stop_rejects_hardlinked_installed_digest(self):
+        self.assert_stop_rejects_artifact_alias("installed.sha", "hardlink")
+
+    def test_stop_rejects_symlinked_running_marker(self):
+        self.assert_stop_rejects_artifact_alias("was_running", "symlink")
+
+    def test_stop_rejects_hardlinked_running_marker(self):
+        self.assert_stop_rejects_artifact_alias("was_running", "hardlink")
+
+    def test_stop_rejects_nonregular_installed_digest(self):
+        self.assert_stop_rejects_artifact_alias("installed.sha", "directory")
+
+    def test_stop_rejects_nonregular_running_marker(self):
+        self.assert_stop_rejects_artifact_alias("was_running", "directory")
+
+    def test_stop_propagates_foreign_state_cleanup_failure(self):
+        original = self.stock.read_bytes()
+        self.cli("apply")
+        sentinel = self.t / "state" / "foreign-sentinel"
+        sentinel.write_bytes(b"keep this unknown entry\\n")
+
+        result = self.cli("stop", False)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.stock.read_bytes(), original)
+        self.assertTrue(sentinel.is_file())
+        self.assertEqual(sentinel.read_bytes(), b"keep this unknown entry\\n")
+        self.assertTrue((self.t / "state" / "original").is_file())
+        self.assertTrue((self.t / "state" / "was_running").is_file())
+        self.assertTrue((self.t / "state" / "installed.sha").is_file())
+        self.assertTrue((self.t / "state").is_dir())
+        self.assertEqual((self.t / "nft").read_bytes(), b"")
+        self.assertFalse((self.t / "running").exists())
+
+
+
 if __name__ == "__main__":
     unittest.main()
