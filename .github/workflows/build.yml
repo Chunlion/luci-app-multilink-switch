@@ -46,6 +46,11 @@ jobs:
             echo "ucode syntax check skipped: target ucode is not available on this ubuntu runner"
           fi
           while IFS= read -r -d '' file; do node --check "$file"; done < <(find root scripts tests -type f -name '*.js' -print0)
+      - name: Run optional R3G MIPS RPC smoke
+        env:
+          CDW_R3G_ROOTFS: ${{ vars.CDW_R3G_ROOTFS }}
+          CDW_STATIC_QEMU_MIPSEL: ${{ vars.CDW_STATIC_QEMU_MIPSEL }}
+        run: tests/r3g_rpc_smoke.sh
       - name: Run unit tests
         run: |
           python3 -m unittest discover -s tests -p 'test_*.py'
