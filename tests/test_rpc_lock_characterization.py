@@ -44,7 +44,7 @@ class LockPathContract(unittest.TestCase):
         guard = code[lock_stat:rmdir + len("fs.rmdir(LOCK)")]
         self.assertRegex(
             guard,
-            r"\\.type\\s*(!=|!==)\\s*['\"]dir['\"]",
+            r"\.type\s*(!=|!==)\s*['"]dir['"]",
             "LOCK lstat must reject non-directory entries before cleanup",
         )
 
@@ -63,12 +63,12 @@ class NativeLockPath(unittest.TestCase):
         shutil.copyfile(CONFIG, self.conffile)
         self.conffile.chmod(0o600)
         (self.t / "config" / "network").write_text(
-            "config interface 'lan'\\n"
-            "config interface 'loopback'\\n"
-            "config interface 'campus'\\n"
-            "config interface 'wwan'\\n"
-            "config interface 'campus6'\\n"
-            "config interface 'wwan6'\\n"
+            "config interface 'lan'\n"
+            "config interface 'loopback'\n"
+            "config interface 'campus'\n"
+            "config interface 'wwan'\n"
+            "config interface 'campus6'\n"
+            "config interface 'wwan6'\n"
         )
         (self.t / "rpcd").mkdir()
         shutil.copy2(APP, self.t / "rpcd" / "campus-dualwan")
@@ -106,8 +106,8 @@ class NativeLockPath(unittest.TestCase):
         outside.mkdir()
         marker = outside / "marker"
         pid = outside / "pid"
-        marker_bytes = b"external-marker\\n"
-        pid_bytes = b"external-pid\\n"
+        marker_bytes = b"external-marker\n"
+        pid_bytes = b"external-pid\n"
         marker.write_bytes(marker_bytes)
         pid.write_bytes(pid_bytes)
 
@@ -118,7 +118,7 @@ class NativeLockPath(unittest.TestCase):
                 if case == "directory-symlink":
                     lock.symlink_to(outside, target_is_directory=True)
                 elif case == "regular-file":
-                    lock.write_bytes(b"lock-file-must-survive\\n")
+                    lock.write_bytes(b"lock-file-must-survive\n")
                 else:
                     lock.symlink_to(outside / "missing", target_is_directory=True)
 
