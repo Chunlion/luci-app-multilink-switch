@@ -397,11 +397,11 @@ start_monitor() {
     return 1
 }
 save_original() {
-    # Never publish a partial state directory on a full overlay.
+    # Never publish or recycle a pre-existing transaction artifact. A stale,
+    # partial, or symlinked state.new must be investigated rather than removed.
     local tmp="$STATE.new"
-    if [ -d "$tmp" ] && [ ! -L "$tmp" ]; then
-        rm -f "$tmp/original" "$tmp/was_running" "$tmp/installed.sha"
-        rmdir "$tmp" || return 1
+    if [ -e "$tmp" ] || [ -L "$tmp" ]; then
+        return 1
     fi
     mkdir "$tmp" && cp -p "$1" "$tmp/original" &&
         [ "$(sha "$tmp/original")" = "$STOCK" ] &&
@@ -451,12 +451,22 @@ apply_locked() {
     local source=${1-} first=0 was=0 old="$RUN/before" err='' cmd
     committed campus_dualwan || { bad '插件配置有未提交的更改'; return 1; }
     options
+    if [ -e "$STATE.new" ] || [ -L "$STATE.new" ]; then
+        bad '发现未完成的状态事务，未应用'
+        return 1
+    fi
     [ "$enabled" = 1 ] || { [ "$enabled" = 0 ] && restore_locked; return $?; }
     validate || return 1
     for cmd in iptables ip6tables; do "$cmd" -V 2>/dev/null | grep -q 'nf_tables' || { bad '需要与 firewall4 匹配的 iptables-nft / ip6tables-nft'; return 1; }; done
     committed mwan3 || { bad 'mwan3 有未提交修改，不覆盖'; return 1; }
-    if [ -d "$STATE" ]; then recover_digest || { bad 'mwan3 配置或备份已变更，保留现状'; return 1; }
-    else stock_config || { bad '只接管未经修改的官方 mwan3 默认配置，不覆盖自定义配置'; return 1; }; first=1; fi
+    if [ -e "$STATE" ] || [ -L "$STATE" ]; then
+        [ -d "$STATE" ] && [ ! -L "$STATE" ] ||
+            { bad '托管状态路径异常，保留现状'; return 1; }
+        recover_digest || { bad 'mwan3 配置或备份已变更，保留现状'; return 1; }
+    else
+        stock_config || { bad '只接管未经修改的官方 mwan3 默认配置，不覆盖自定义配置'; return 1; }
+        first=1
+    fi
     if nft list table inet campus_dualwan >/dev/null 2>&1 && ! guard_owned; then
         bad '转发保护表有外部修改，已保留原配置和备份'; return 1
     fi
@@ -502,7 +512,15 @@ apply_locked() {
 clean_state() { rm -f "$STATE/original" "$STATE/was_running" "$STATE/installed.sha" "$STATE/next.sha"; rmdir "$STATE"; }
 restore_locked() {
     local prev=0
-    [ -d "$STATE" ] || return 0
+    if [ -e "$STATE.new" ] || [ -L "$STATE.new" ]; then
+        bad '发现未完成的状态事务，未还原'
+        return 1
+    fi
+    if [ ! -e "$STATE" ] && [ ! -L "$STATE" ]; then
+        return 0
+    fi
+    [ -d "$STATE" ] && [ ! -L "$STATE" ] ||
+        { bad '托管状态路径异常，未还原'; return 1; }
     committed mwan3 && recover_digest || { bad '发现外部修改或备份异常，未覆盖；原始备份保留'; return 1; }
     routing_safe || { bad '现有策略路由不符合恢复条件'; return 1; }
     if nft list table inet campus_dualwan >/dev/null 2>&1 && ! guard_owned; then
