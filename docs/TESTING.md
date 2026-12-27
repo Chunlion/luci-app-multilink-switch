@@ -15,7 +15,7 @@ The build workflow pins `actions/checkout`, `actions/cache`, and `actions/upload
 
 ## 当前 CI 证据（动态摘要）
 
-每个 GitHub Actions SDK 矩阵 job 都运行 `scripts/ci-test-summary.py`，从当前 checkout 动态发现并执行 `test_*.py` 与 `review_*.py`。它在日志中输出 `UNIT_TEST_SUITE`（按 pattern）、`UNIT_TEST_SUMMARY`（`run`、`passed`、`skipped`、`failures`、`errors`）以及每个 `UNIT_TEST_SKIP` 的 JSON 原因；`passed` 明确扣除了 skip、失败和错误，不会把未配置的可选环境算作通过。shell/JavaScript 脚本则由同一步执行，并输出 `SCRIPT_TEST_SUMMARY` 的实际文件数量。ucode 编译器与 R3G MIPS smoke 另外输出 `OPTIONAL_CAPABILITY` 的 `executed` 或 `skipped` 状态。
+每个 GitHub Actions SDK 矩阵 job 都运行 `scripts/ci-test-summary.py`，从当前 checkout 动态发现并执行 `test_*.py` 与 `review_*.py`。它在日志中输出 `UNIT_TEST_SUITE`（按 pattern）、`UNIT_TEST_SUMMARY`（`run`、`passed`、`skipped`、`failures`、`errors`）以及每个 `UNIT_TEST_SKIP` 的 JSON 原因；对能识别的环境缺口还输出 `UNIT_TEST_OPTIONAL_CAPABILITY` 分类。`passed` 明确扣除了 skip、失败和错误，不会把未配置的可选环境算作通过。shell/JavaScript 脚本则由同一步执行，并输出 `SCRIPT_TEST_SUMMARY` 的实际文件数量。ucode 编译器与 R3G MIPS smoke 另外输出 `OPTIONAL_CAPABILITY` 的 `executed` 或 `skipped` 状态。
 
 这里不固定写测试总数、通过数或某一次 Actions run ID，因为测试集合和可选环境会变化。审阅结果应以目标提交对应的 Actions 日志和上述摘要为准。当前模拟覆盖 mwan3 stop/start、nft apply、postcheck 失败回滚、外部 nft 表拒绝、失败后重试、临时状态清理以及生命周期钩子；未连接真实校园网、F50 或 R3G 硬件。
 
