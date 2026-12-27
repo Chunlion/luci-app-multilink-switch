@@ -487,6 +487,7 @@ ready() {
     [ "$enabled" = 1 ] && [ ! -e "$RUN/identity_fault" ] &&
         committed campus_dualwan && committed network &&
         committed mwan3 && owns_config && "$MW" running >/dev/null 2>&1 &&
+        guard_owned && guard_identity_matches &&
         render | cmp -s - "$ETC/config/mwan3" &&
         postcheck
 }
@@ -535,8 +536,11 @@ identity_fault_mark() {
     return 1
 }
 quarantine_mark() {
-    identity_fault_mark '接口身份发生变化，已进入隔离，请重新应用'
-    : >"$RUN/quarantine.tmp" && mv -f "$RUN/quarantine.tmp" "$RUN/quarantine"
+    local msg='接口身份发生变化，已进入隔离，请重新应用'
+    printf '%s\n' "$msg" >"$RUN/identity_fault.tmp" &&
+        mv -f "$RUN/identity_fault.tmp" "$RUN/identity_fault" || return 1
+    : >"$RUN/quarantine.tmp" && mv -f "$RUN/quarantine.tmp" "$RUN/quarantine" || return 1
+    note "$msg"
     return 1
 }
 quarantine_file() {
@@ -546,15 +550,20 @@ quarantine_file() {
     # re-enumeration, while leaving router INPUT/OUTPUT and foreign tables alone.
     printf '# quarantine %s\n' "$lan"
     printf 'table inet campus_dualwan {\n chain cdw_quarantine {\n'
-    printf ' type filter hook forward priority -5; policy accept;\n'
-    printf ' iifname "%s" counter drop\n }\n}\n' "$lan"
+    printf ' type filter hook forward priority -5; policy drop;\n'
+    printf ' }\n}\n'
 }
 quarantine_identity() {
     local lan=$1
     [ -n "$lan" ] || { identity_fault_mark; return 1; }
-    # Once blocked, do not rewrite a table on every poll. This also makes
-    # repeated identity faults idempotent and keeps the original fault evidence.
-    [ -e "$RUN/identity_fault" ] && return 1
+    # Once blocked, preserve an owned quarantine exactly, but still recheck
+    # ownership so a later foreign edit is never silently trusted.
+    if [ -e "$RUN/identity_fault" ]; then
+        if guard_owned; then return 1; fi
+        rm -f "$RUN/quarantine"
+        identity_fault_mark '接口身份变化或保护表被外部修改，保护状态未确认，请重新应用'
+        return 1
+    fi
     # Ownership is checked before any nft write. A foreign or untracked table
     # is never deleted, flushed, or adopted; only the blocked marker is written.
     guard_owned || { identity_fault_mark; return 1; }
@@ -587,7 +596,11 @@ quarantine_identity() {
         identity_fault_mark
         return 1
     fi
-    mv -f "$RUN/guard.live.new" "$RUN/guard.live"
+    mv -f "$RUN/guard.live.new" "$RUN/guard.live" || {
+        rm -f "$RUN/quarantine.batch"
+        identity_fault_mark
+        return 1
+    }
     rm -f "$RUN/quarantine.batch"
     quarantine_mark
 }
@@ -616,6 +629,7 @@ tick() (
     local manual=0 rc now retry generation attempted=0 waiting=0
     flock -x -n 7 && flock -s -n 8 || return 0
     options
+    [ "$enabled" = 1 ] || { rm -f "$RUN/login" "$RUN/auth_time"; return 0; }
     rm -f "$RUN/recheck"
     # Refresh the owned forwarding guard before evaluating the authentication
     # gate. A postcheck failure must block probes/logins without skipping guard
