@@ -69,6 +69,10 @@ fi
 	echo "campus-dualwan: unable to restore mwan3; package operation aborted" >&2
 	exit 1
 }
+if [ -e /etc/campus-dualwan-state ] || [ -L /etc/campus-dualwan-state ]; then
+	echo "campus-dualwan: restore left managed state; package operation aborted" >&2
+	exit 1
+fi
 exit 0
 endef
 
