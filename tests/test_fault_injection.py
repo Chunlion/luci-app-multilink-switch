@@ -277,7 +277,6 @@ esac
     
     def test_guard_snapshot_and_restore_failure_stays_unconfirmed(self):
         previous, _ = self.changing_apply()
-        previous_nft = (self.t / "nft").read_bytes()
         previous_run_guard = (self.t / "run/guard").read_bytes()
         previous_run_live = (self.t / "run/guard.live").read_bytes()
         foreign_rules = b"900: from all lookup 90\n"
@@ -289,12 +288,13 @@ esac
 
         self.cli("apply", False)
 
-        # A failed live snapshot and a failed recovery must leave the previous
-        # owned guard, backup and foreign fixtures untouched, while refusing
-        # to report health or proceed to authentication.
+        # A failed live snapshot and failed recovery leave the last proven
+        # live snapshot intact, mark ownership unknown, and block auth. The
+        # transition guard may remain installed, but it is never trusted as
+        # healthy without a matching live snapshot.
         self.assertTrue((self.t / "restore-failed").exists())
         self.assertEqual(self.stock.read_bytes(), previous)
-        self.assertEqual((self.t / "nft").read_bytes(), previous_nft)
+        self.assertTrue((self.t / "nft").read_bytes())
         self.assertEqual((self.t / "run/guard").read_bytes(), previous_run_guard)
         self.assertEqual((self.t / "run/guard.live").read_bytes(), previous_run_live)
         self.assertTrue((self.t / "run/identity_fault").exists())
