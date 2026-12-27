@@ -64,6 +64,9 @@ return view.extend({
 		return Promise.all([L.hasViewPermission() === true ? withTimeout(getConfig(), STATUS_TIMEOUT_MS).catch(error => ({__timedOut: isTimeout(error)})) : null, withTimeout(getStatus(), STATUS_TIMEOUT_MS).catch(() => null)]);
 	},
 	handleSaveApply: null, handleSave: null, handleReset: null,
+	unload() {
+		if (activeCleanup) activeCleanup();
+	},
 
 	render(data) {
 		if (activeCleanup) activeCleanup();
