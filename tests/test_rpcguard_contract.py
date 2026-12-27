@@ -174,7 +174,7 @@ def _rpcguard_helpers(source: str, proof_helpers: set[str]) -> set[str]:
         if "RPCGUARD" not in body:
             continue
         if (
-            any(re.search(rf"\b{re.escape(helper)}\s*\(", body) for helper in proof_helpers)
+            any(re.search(rf"(?:^|\s){re.escape(helper)}(?:\s|$)", body) for helper in proof_helpers)
             or re.search(r"regular_artifact|stat\s+-c|lstat", body)
         ):
             helpers.add(name)
@@ -201,7 +201,7 @@ class RpcdRpcGuardContract(unittest.TestCase):
             body = functions.get(name, "")
             self.assertTrue(body, f"missing rpcd {name}()")
             delegated = any(
-                re.search(rf"\b{re.escape(helper)}\s*\(", body)
+                re.search(rf"(?:^|\s){re.escape(helper)}(?:\s|$)", body)
                 for helper in open_helpers
             )
             self.assertTrue(
@@ -215,7 +215,7 @@ class RpcdRpcGuardContract(unittest.TestCase):
             for offset in offsets:
                 before = body[:offset]
                 delegated = any(
-                    re.search(rf"\b{re.escape(helper)}\s*\(", before)
+                    re.search(rf"(?:^|\s){re.escape(helper)}(?:\s|$)", before)
                     for helper in proof_helpers
                     if helper != name
                 )
@@ -289,7 +289,7 @@ class ControllerRpcGuardContract(unittest.TestCase):
         for name in lock_sites:
             body = _shell_function(source, name)
             delegated = any(
-                re.search(rf"\b{re.escape(helper)}\s*\(", body)
+                re.search(rf"(?:^|\s){re.escape(helper)}(?:\s|$)", body)
                 for helper in rpcguard_helpers
             )
             self.assertTrue(
