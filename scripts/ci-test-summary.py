@@ -40,7 +40,8 @@ class LocalTestLoader(unittest.TestLoader):
     """
 
     def loadTestsFromModule(self, module, pattern=None):
-        suite = super().loadTestsFromModule(module, pattern=pattern)
+        # Python 3.11/3.12 expose no pattern parameter on the parent method.
+        suite = super().loadTestsFromModule(module)
         return self._local_suite(suite, module.__name__)
 
     def _local_suite(self, suite, module_name):
