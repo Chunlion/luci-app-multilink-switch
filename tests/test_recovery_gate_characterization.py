@@ -76,6 +76,36 @@ class RecoveryOwnershipGateCharacterization(test_core.Core):
             timeout=10,
         )
 
+    def replace_uci_f50_device(self, device):
+        """Simulate a USB identity change in both UCI and ubus fixture layers."""
+        script = test_core.MOCK.replace(
+            "network.f50.device|network.f6.device) echo eth1;;",
+            f"network.f50.device|network.f6.device) echo {device};;",
+        ).replace(
+            "network.interface.f50|network.interface.f6) echo eth1;;",
+            f"network.interface.f50|network.interface.f6) echo {device};;",
+        )
+        for name in ("uci", "ubus"):
+            path = self.bin / name
+            if path.is_symlink():
+                path.unlink()
+            path.write_text(script)
+            path.chmod(0o755)
+
+    def test_invalid_backup_prevents_tick_identity_guard_mutation(self):
+        self.break_backup_proof("missing-original")
+        self.replace_uci_f50_device("eth9")
+        before = self.owned_snapshot()
+
+        self.cli("tick")
+
+        # Recovery proof is checked before refresh_guard, so a malformed
+        # generation cannot rewrite the live guard or enter quarantine.
+        self.assert_owned_snapshot(before)
+        self.assertFalse((self.t / "run/identity_fault").exists())
+        self.assertFalse((self.t / "run/quarantine").exists())
+        self.assertNotIn("auth check campus", (self.t / "log").read_text())
+
     def assert_recovery_gate(self, kind):
         self.break_backup_proof(kind)
         before = self.owned_snapshot()
