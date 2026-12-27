@@ -2,6 +2,13 @@
 
 自动测试使用虚构账号、接口和认证表单，不连接真实校园网或读取用户凭据。固件 SDK 构建、程序模拟测试不能替代 R3G 实机验证。
 
+## 自动、可选与现场验证边界
+
+默认 GitHub Actions 会在 24.10.7 和 25.12.2 SDK 矩阵中运行 Python 合同/事务测试、shell/JavaScript 语法检查和两套 SDK 打包校验。CI 还会显式调用 `tests/r3g_rpc_smoke.sh`；没有一次性 R3G rootfs 与可信静态 qemu-mipsel 时，入口会明确输出 **skipped** 并成功退出，而不是伪装成通过。配置 `CDW_R3G_ROOTFS` 和 `CDW_STATIC_QEMU_MIPSEL`（或直接传入两个路径）后才会执行 MIPS 用户态检查。
+
+浏览器、ubus 和 Linux 网络命名空间测试属于可选验证，需要额外的 rootfs、Chromium/Playwright 或内核工具，未配置时按测试脚本的 skip 规则处理。它们与 SDK 构建、程序模拟一样，不能替代 R3G/F50 真实硬件和校园门户的现场验收；现场清单见下文。
+
+
 ## 0.1.0-r2
 
 本次在 24.10.7 和 25.12.2 x86/64 用户态分别运行完整测试，各 82 项通过，另有 3 项独立中断恢复测试通过。两版 BusyBox 另测认证各 29 项通过，R3G 24.10.7 离线 MIPS 用户态 RPC 检查通过。未连接真实校园网、F50 或 R3G 硬件。
@@ -25,7 +32,7 @@ OPENWRT_ROOTFS=/path/to/rootfs CDW_BROWSER_TESTS=1 CDW_UBUS_TESTS=1 CDW_NETNS_TE
 - RPC 测试在只读 rootfs 和一次性 UCI 目录中运行，覆盖真实 ubus 调用、过期编辑、密码不回显、写锁和超时回滚。浏览器测试在 320、360、1080 像素宽度下验证 LuCI 表单和只读界面。
 - 内核转发测试在独立网络命名空间中创建 LAN、校园网和 F50，使用固件 nft、真实 veth 和 TCP 连接验证固定出口保护、私有网关例外、IPv6 阻断与禁用还原。路由固定指向测试网段，mwan3 和 iptables 为模拟服务，不能据此推断主备切换速度或均衡比例。
 
-可选 MIPS 用户态验证入口为 `tests/r3g_rpc_smoke.sh ROOTFS STATIC_QEMU_MIPSEL`，仅对包含本插件的离线测试根文件系统执行。路由操作为模拟，ucode 和 UCI 使用固件程序。
+可选 MIPS 用户态验证入口为 `tests/r3g_rpc_smoke.sh ROOTFS STATIC_QEMU_MIPSEL`；在 CI 中也可设置 `CDW_R3G_ROOTFS` 和 `CDW_STATIC_QEMU_MIPSEL` 后直接运行。缺少这些路径时入口会输出 `skipped` 并退出 0。它仅对包含本插件的离线测试根文件系统执行；路由操作为模拟，ucode 和 UCI 使用固件程序。
 
 [历史 ImmortalWrt 25.12.2 虚拟机验收](VM-TESTS.md)记录的是当时的代码与安装包，不代表本次修改经过相同的端到端验收。
 
