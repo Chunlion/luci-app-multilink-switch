@@ -46,9 +46,23 @@ class RpcStageErrorContract(unittest.TestCase):
         root_guard = root_tail[: root_type.start()]
         self.assertRegex(
             root_guard,
-            r"if\s*\(\s*(?:!root|root\s*===?\s*null)\s*\)"
-            r"\s*(?:\{\s*)?(?:return\s+(?:false|null|0)|die\s*\(|throw\s+)",
-            "lstat(STAGE)==null must fail closed, not mean absent success",
+            r"if\s*\(\s*(?:!root|root\s*===?\s*null)\s*\)",
+            "lstat(STAGE)==null must have an explicit branch",
+        )
+        self.assertRegex(
+            root_guard,
+            r"fs\.error\(\)",
+            "cleanStage must inspect fs.error() immediately after lstat null",
+        )
+        self.assertRegex(
+            root_guard,
+            r"No such file or directory",
+            "only a confirmed ENOENT may mean the stage is absent",
+        )
+        self.assertRegex(
+            root_guard,
+            r"return\s+false",
+            "non-ENOENT lstat failures must fail closed",
         )
         self.assertNotRegex(
             root_guard,
@@ -72,9 +86,18 @@ class RpcStageErrorContract(unittest.TestCase):
             tail = clean[probe.end() : probe.end() + 240]
             self.assertRegex(
                 tail,
-                rf"if\s*\(\s*!{name}\s*\)\s*"
-                r"(?:\{\s*)?(?:return\s+(?:false|null|0)|die\s*\(|throw\s+)",
-                f"{name} lstat null must have an explicit failure path",
+                rf"if\s*\(\s*!{name}\s*\)",
+                f"{name} lstat null must have an explicit branch",
+            )
+            self.assertRegex(
+                tail,
+                r"fs\.error\(\)",
+                f"{name} lstat null must inspect fs.error() before continuing",
+            )
+            self.assertRegex(
+                tail,
+                r"return\s+false",
+                f"{name} lstat errors must fail closed",
             )
             self.assertNotRegex(
                 tail,
