@@ -37,14 +37,95 @@ state_artifacts_safe() {
         fi
     done
 }
+# RUN is a private state directory. Never open a pre-existing name through
+# shell redirection: noclobber rejects symlink/hardlink races, and the
+# post-write stat proves a regular single-link file before it is published.
+safe_remove() {
+    local path=$1
+    if [ -e "$path" ] || [ -L "$path" ]; then
+        regular_artifact "$path" || return 1
+        rm -f -- "$path" || return 1
+    fi
+}
+safe_remove_all() {
+    local path
+    for path in "$@"; do safe_remove "$path" || return 1; done
+}
+private_write() {
+    local path=$1
+    [ -n "$path" ] || return 1
+    if [ -e "$path" ] || [ -L "$path" ]; then
+        safe_remove "$path" || return 1
+    fi
+    ( set -C; umask 077; cat >"$path" ) || {
+        safe_remove "$path" 2>/dev/null || :
+        return 1
+    }
+    regular_artifact "$path" || {
+        safe_remove "$path" 2>/dev/null || :
+        return 1
+    }
+}
+private_copy() {
+    local src=$1 dst=$2
+    regular_artifact "$src" || return 1
+    if [ -e "$dst" ] || [ -L "$dst" ]; then
+        safe_remove "$dst" || return 1
+    fi
+    ( set -C; umask 077; cat "$src" >"$dst" ) || {
+        safe_remove "$dst" 2>/dev/null || :
+        return 1
+    }
+    regular_artifact "$dst" || {
+        safe_remove "$dst" 2>/dev/null || :
+        return 1
+    }
+}
+private_replace() {
+    local path=$1
+    if [ -e "$path" ] || [ -L "$path" ]; then
+        safe_remove "$path" || return 1
+    fi
+    private_write "$path"
+}
+safe_replace() {
+    local src=$1 dst=$2
+    regular_artifact "$src" || return 1
+    if [ -e "$dst" ] || [ -L "$dst" ]; then
+        safe_remove "$dst" || return 1
+    fi
+    mv "$src" "$dst" || return 1
+    regular_artifact "$dst"
+}
+run_artifacts_safe() {
+    local path entry
+    set +f
+    for path in "$RUN"/* "$RUN"/.[!.]* "$RUN"/..?*; do
+        [ -e "$path" ] || [ -L "$path" ] || continue
+        entry=\${path##*/}
+        case "$entry" in
+            controller.lock|probe.lock|detail.tmp|detail|guard.rollback|guard.live.rollback|guard.restore|guard.new|guard.live.new|guard|guard.live|batch|old.guard|before|candidate|transition|active.guard|empty|renew.guard|quarantine.guard.new|quarantine.batch|identity_fault.tmp|identity_fault|quarantine.tmp|quarantine|auth.tmp|auth|auth_time|backoff|retry|login|recheck) ;;
+            *) return 1;;
+        esac
+        regular_artifact "$path" || return 1
+    done
+}
 name() { case "$1" in ''|[0-9]*|*[!A-Za-z0-9_]*) return 1;; esac; [ "${#1}" -le 15 ]; }
 devname() { case "$1" in ''|-*|*[!A-Za-z0-9_.-]*) return 1;; esac; [ "${#1}" -le 15 ]; }
 number() { case "$1" in ''|0[0-9]*|*[!0-9]*) return 1;; esac; [ "${#1}" -le 4 ] && [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]; }
 mode() { case "$1" in campus|f50|campus_first|f50_first|balance) return 0;; *) return 1;; esac; }
 wants() { case "$1:$2" in disabled:*|campus:f50|f50:campus) return 1;; *) return 0;; esac; }
-note() { printf '%s\n' "$1" >"$RUN/detail.tmp" && mv "$RUN/detail.tmp" "$RUN/detail"; }
+note() { printf '%s\n' "$1" | private_write "$RUN/detail.tmp" && safe_replace "$RUN/detail.tmp" "$RUN/detail"; }
 bad() { note "$1"; printf '%s\n' "$1" >&2; return 1; }
-prep() { mkdir -p "$RUN" && chmod 700 "$RUN"; }
+prep() {
+    if [ -e "$RUN" ] || [ -L "$RUN" ]; then
+        [ -d "$RUN" ] && [ ! -L "$RUN" ] || return 1
+    else
+        mkdir "$RUN" || return 1
+    fi
+    chmod 700 "$RUN" || return 1
+    run_artifacts_safe || return 1
+}
 # BusyBox flock has no -w. Bound contention without requiring GNU flock.
 locked() (
     local left=5
@@ -287,68 +368,79 @@ guard_set() {
     # Install a transaction/selection guard only on LAN forwarding out the two managed
     # uplinks. Scope excludes router OUTPUT and wireless/LAN device configuration.
     local file=$1 exists=0 old_guard="$RUN/guard.rollback" old_live="$RUN/guard.live.rollback" restore="$RUN/guard.restore"
-    rm -f "$old_guard" "$old_live" "$restore"
+    safe_remove_all "$old_guard" "$old_live" "$restore" || return 1
     if nft list table inet campus_dualwan >/dev/null 2>&1; then
         guard_owned || return 1
         cmp -s "$file" "$RUN/guard" && return 0
         exists=1
-        cp "$RUN/guard" "$old_guard" || return 1
-        cp "$RUN/guard.live" "$old_live" || { rm -f "$old_guard"; return 1; }
+        private_copy "$RUN/guard" "$old_guard" || return 1
+        private_copy "$RUN/guard.live" "$old_live" || {
+            safe_remove_all "$old_guard"
+            return 1
+        }
     fi
-    cp "$file" "$RUN/guard.new" || { rm -f "$old_guard" "$old_live"; return 1; }
+    private_copy "$file" "$RUN/guard.new" || {
+        safe_remove_all "$old_guard" "$old_live"
+        return 1
+    }
     {
-        if [ "$exists" = 1 ]; then echo 'delete table inet campus_dualwan' || return 1; fi
+        if [ "$exists" = 1 ]; then
+            printf '%s\n' 'delete table inet campus_dualwan'
+        fi
         cat "$RUN/guard.new"
-    } >"$RUN/batch" || {
-        rm -f "$RUN/guard.new" "$RUN/batch" "$old_guard" "$old_live"
+    } | private_write "$RUN/batch" || {
+        safe_remove_all "$RUN/guard.new" "$RUN/batch" "$old_guard" "$old_live"
         return 1
     }
     if [ -s "$RUN/batch" ]; then
         nft -f "$RUN/batch" >/dev/null || {
-            rm -f "$RUN/guard.new" "$RUN/batch" "$old_guard" "$old_live"
+            safe_remove_all "$RUN/guard.new" "$RUN/batch" "$old_guard" "$old_live"
             return 1
         }
     fi
     if [ -s "$file" ]; then
-        if ! nft -s list table inet campus_dualwan >"$RUN/guard.live.new" ||
+        if ! nft -s list table inet campus_dualwan | private_write "$RUN/guard.live.new" ||
            [ ! -s "$RUN/guard.live.new" ]; then
-            rm -f "$RUN/guard.new" "$RUN/guard.live.new" "$RUN/batch"
+            safe_remove_all "$RUN/guard.new" "$RUN/guard.live.new" "$RUN/batch"
             # Reinstall the previously proven table when possible. If this
             # recovery itself fails, mark the state unknown and remain blocked.
             if [ "$exists" = 1 ] && [ -s "$old_guard" ] && [ -s "$old_live" ] &&
                {
                    printf '%s\n' 'delete table inet campus_dualwan'
                    cat "$old_guard"
-               } >"$restore" &&
+               } | private_write "$restore" &&
                nft -f "$restore" >/dev/null &&
-               cp "$old_guard" "$RUN/guard" &&
-               cp "$old_live" "$RUN/guard.live"; then
-                rm -f "$restore" "$old_guard" "$old_live"
+               safe_remove "$RUN/guard" &&
+               safe_remove "$RUN/guard.live" &&
+               private_copy "$old_guard" "$RUN/guard" &&
+               private_copy "$old_live" "$RUN/guard.live"; then
+                safe_remove_all "$restore" "$old_guard" "$old_live"
                 return 1
             fi
-            rm -f "$restore" "$old_guard" "$old_live"
+            safe_remove_all "$restore" "$old_guard" "$old_live"
             identity_fault_mark '保护规则快照失败，保护状态未确认，请重新应用'
             return 1
         fi
-        mv -f "$RUN/guard.new" "$RUN/guard" || {
-            rm -f "$RUN/guard.new" "$RUN/guard.live.new" "$RUN/batch" "$old_guard" "$old_live"
+        safe_replace "$RUN/guard.new" "$RUN/guard" || {
+            safe_remove_all "$RUN/guard.new" "$RUN/guard.live.new" "$RUN/batch" "$old_guard" "$old_live"
             identity_fault_mark '保护规则更新失败，保护状态未确认，请重新应用'
             return 1
         }
-        mv -f "$RUN/guard.live.new" "$RUN/guard.live" || {
-            rm -f "$RUN/guard.live.new" "$RUN/batch" "$old_guard" "$old_live"
+        safe_replace "$RUN/guard.live.new" "$RUN/guard.live" || {
+            safe_remove_all "$RUN/guard.live.new" "$RUN/batch" "$old_guard" "$old_live"
             identity_fault_mark '保护规则快照提交失败，保护状态未确认，请重新应用'
             return 1
         }
     else
-        mv -f "$RUN/guard.new" "$RUN/guard" || {
-            rm -f "$RUN/guard.new" "$RUN/batch" "$old_guard" "$old_live"
+        safe_replace "$RUN/guard.new" "$RUN/guard" || {
+            safe_remove_all "$RUN/guard.new" "$RUN/batch" "$old_guard" "$old_live"
             return 1
         }
-        rm -f "$RUN/guard.live"
+        safe_remove "$RUN/guard.live" || return 1
     fi
-    rm -f "$RUN/batch" "$old_guard" "$old_live" "$restore"
+    safe_remove_all "$RUN/batch" "$old_guard" "$old_live" "$restore"
 }
+
 # Keep only the actual directly attached private gateway (typically the F50 UI)
 # reachable through the unselected uplink. Never exempt a whole RFC1918 block.
 gateway4() {
@@ -472,8 +564,13 @@ rollback() {
     unchanged "$previous" && guard_set "$RUN/old.guard" && rm -f "$STATE/next.sha"
 }
 snapshot() {
-    cp -p "$ETC/config/mwan3" "$RUN/before" || return 1
-    if [ -f "$RUN/guard" ]; then cp "$RUN/guard" "$RUN/old.guard"; else : >"$RUN/old.guard"; fi
+    private_copy "$ETC/config/mwan3" "$RUN/before" || return 1
+    if [ -e "$RUN/guard" ] || [ -L "$RUN/guard" ]; then
+        regular_artifact "$RUN/guard" || return 1
+        private_copy "$RUN/guard" "$RUN/old.guard" || return 1
+    else
+        : | private_write "$RUN/old.guard" || return 1
+    fi
 }
 apply_locked() {
     local source=${1-} first=0 was=0 old="$RUN/before" err='' cmd
@@ -498,13 +595,14 @@ apply_locked() {
     if nft list table inet campus_dualwan >/dev/null 2>&1 && ! guard_owned; then
         bad '转发保护表有外部修改，已保留原配置和备份'; return 1
     fi
-    render >"$RUN/candidate" && guard_file active >"$RUN/active.guard" || return 1
+    render | private_write "$RUN/candidate" &&
+        guard_file active | private_write "$RUN/active.guard" || return 1
     routing_safe || { bad '路由表、优先级或 mark 与 mwan3 冲突，已保留现有配置'; return 1; }
     "$MW" running >/dev/null 2>&1 && was=1
     if [ "$first" = 0 ] && [ "$was" = 1 ] && unchanged "$RUN/candidate" && postcheck; then
         start_monitor "$source" || { bad '无法启动线路检测服务'; return 1; }
         guard_set "$RUN/active.guard" || { bad '防火墙保护规则未安装'; return 1; }
-        rm -f "$RUN/identity_fault" "$RUN/quarantine"
+        safe_remove_all "$RUN/identity_fault" "$RUN/quarantine"
         note '已应用；仅管理 LAN 转发的新连接'
         return 0
     fi
@@ -512,7 +610,9 @@ apply_locked() {
     if [ "$first" = 1 ]; then
         save_original "$old" "$was" || { bad '无法保存原始 mwan3 配置'; return 1; }
     fi
-    if ! unchanged "$old" || ! guard_file full >"$RUN/transition" || ! guard_set "$RUN/transition"; then
+    if ! unchanged "$old" ||
+       ! guard_file full | private_write "$RUN/transition" ||
+       ! guard_set "$RUN/transition"; then
         if [ "$first" = 1 ] && ! cmp -s "$RUN/transition" "$RUN/guard"; then clean_state; fi
         bad '原配置已改变或不能安装过渡期转发保护，未应用'
         return 1
@@ -527,7 +627,7 @@ apply_locked() {
         start_monitor "$source" || err='无法启动线路检测服务'
     fi
     if [ -z "$err" ]; then mv "$STATE/next.sha" "$STATE/installed.sha" || err='无法写入托管状态'; fi
-    if [ -z "$err" ]; then rm -f "$RUN/identity_fault" "$RUN/quarantine"; fi
+    if [ -z "$err" ]; then safe_remove_all "$RUN/identity_fault" "$RUN/quarantine"; fi
     if [ -n "$err" ]; then
         if rollback "$old" "$was"; then
             [ "$first" = 0 ] || clean_state
@@ -574,8 +674,8 @@ restore_locked() {
     if { [ "$prev" = 0 ] || "$MW" stop >/dev/null 2>&1; } &&
        unchanged "$RUN/before" && putconfig "$STATE/original" &&
        { [ "$(cat "$STATE/was_running")" != 1 ] || "$MW" start >/dev/null 2>&1; } &&
-       unchanged "$STATE/original" && : >"$RUN/empty" && guard_set "$RUN/empty"; then
-        rm -f "$RUN/identity_fault" "$RUN/quarantine"
+       unchanged "$STATE/original" && : | private_write "$RUN/empty" && guard_set "$RUN/empty"; then
+        safe_remove_all "$RUN/identity_fault" "$RUN/quarantine"
         if clean_state; then
             note '已恢复启用前的 mwan3 配置'
             return 0
@@ -589,8 +689,9 @@ restore_locked() {
     return 1
 }
 authstate() {
-    printf '%s\n' "$1" >"$RUN/auth.tmp" && mv "$RUN/auth.tmp" "$RUN/auth"
-    date '+%Y-%m-%d %H:%M:%S' >"$RUN/auth_time"
+    printf '%s\n' "$1" | private_write "$RUN/auth.tmp" &&
+        safe_replace "$RUN/auth.tmp" "$RUN/auth" || return 1
+    date '+%Y-%m-%d %H:%M:%S' | private_write "$RUN/auth_time" || return 1
 }
 uses_campus() { wants "$m4" campus || wants "$m6" campus; }
 ready() {
@@ -622,11 +723,11 @@ publish_health() (
         number "$delay" 30 1800 || delay=30
         delay=$((delay*2)); [ "$delay" -le 1800 ] || delay=1800
         case "$rc" in 12|14) delay=1800;; esac
-        printf '%s\n' "$delay" >"$RUN/backoff"
-        printf '%s\n' "$((now+delay))" >"$RUN/retry"
+        printf '%s\n' "$delay" | private_write "$RUN/backoff" || return 1
+        printf '%s\n' "$((now+delay))" | private_write "$RUN/retry" || return 1
     fi
     case "$rc" in
-        0) authstate '外网 HTTPS 验证通过'; target=online; rm -f "$RUN/retry" "$RUN/backoff";;
+        0) authstate '外网 HTTPS 验证通过'; target=online; safe_remove_all "$RUN/retry" "$RUN/backoff";;
         10) if [ "$waiting" = 1 ]; then authstate '需要校园网认证，等待重试'; else authstate '需要校园网认证'; fi;;
         12) authstate '认证未通过，已延后重试';;
         13) authstate '凭据、配置或认证页不匹配';;
@@ -642,20 +743,21 @@ publish_health() (
 identity_fault_mark() {
     local msg="$1"
     [ -n "$msg" ] || msg='接口身份发生变化，保护状态未确认，请重新应用'
-    printf '%s\n' "$msg" >"$RUN/identity_fault.tmp" &&
-        mv -f "$RUN/identity_fault.tmp" "$RUN/identity_fault"
-    note "$msg"
+    printf '%s\n' "$msg" | private_write "$RUN/identity_fault.tmp" &&
+        safe_replace "$RUN/identity_fault.tmp" "$RUN/identity_fault" || return 1
+    note "$msg" || return 1
     return 1
 }
 quarantine_mark() {
     local msg='接口身份发生变化，已进入隔离，请重新应用'
-    printf '%s\n' "$msg" >"$RUN/identity_fault.tmp" &&
-        mv -f "$RUN/identity_fault.tmp" "$RUN/identity_fault" || return 1
-    if ! : >"$RUN/quarantine.tmp" || ! mv -f "$RUN/quarantine.tmp" "$RUN/quarantine"; then
+    printf '%s\n' "$msg" | private_write "$RUN/identity_fault.tmp" &&
+        safe_replace "$RUN/identity_fault.tmp" "$RUN/identity_fault" || return 1
+    if ! : | private_write "$RUN/quarantine.tmp" ||
+       ! safe_replace "$RUN/quarantine.tmp" "$RUN/quarantine"; then
         identity_fault_mark '接口身份发生变化，保护状态未确认，请重新应用'
         return 1
     fi
-    note "$msg"
+    note "$msg" || return 1
     return 1
 }
 quarantine_file() {
@@ -675,50 +777,51 @@ quarantine_identity() {
     # ownership so a later foreign edit is never silently trusted.
     if [ -e "$RUN/identity_fault" ]; then
         if guard_owned; then return 1; fi
-        rm -f "$RUN/quarantine"
+        safe_remove "$RUN/quarantine" || return 1
         identity_fault_mark '接口身份变化或保护表被外部修改，保护状态未确认，请重新应用'
         return 1
     fi
     # Ownership is checked before any nft write. A foreign or untracked table
     # is never deleted, flushed, or adopted; only the blocked marker is written.
     guard_owned || { identity_fault_mark; return 1; }
-    quarantine_file "$lan" >"$RUN/quarantine.guard.new" || {
+    quarantine_file "$lan" | private_write "$RUN/quarantine.guard.new" || {
         identity_fault_mark
         return 1
     }
     {
         echo 'delete table inet campus_dualwan'
         cat "$RUN/quarantine.guard.new"
-    } >"$RUN/quarantine.batch" || {
-        rm -f "$RUN/quarantine.guard.new" "$RUN/quarantine.batch"
+    } | private_write "$RUN/quarantine.batch" || {
+        safe_remove_all "$RUN/quarantine.guard.new" "$RUN/quarantine.batch"
         identity_fault_mark
         return 1
     }
     # nft -f applies one transaction: an error rolls back delete+replacement.
     if ! nft -f "$RUN/quarantine.batch" >/dev/null; then
-        rm -f "$RUN/quarantine.guard.new" "$RUN/quarantine.batch"
+        safe_remove_all "$RUN/quarantine.guard.new" "$RUN/quarantine.batch"
         identity_fault_mark
         return 1
     fi
-    mv -f "$RUN/quarantine.guard.new" "$RUN/guard" || {
-        rm -f "$RUN/quarantine.batch"
+    safe_replace "$RUN/quarantine.guard.new" "$RUN/guard" || {
+        safe_remove "$RUN/quarantine.batch"
         identity_fault_mark
         return 1
     }
-    if ! nft -s list table inet campus_dualwan >"$RUN/guard.live.new" ||
+    if ! nft -s list table inet campus_dualwan | private_write "$RUN/guard.live.new" ||
        [ ! -s "$RUN/guard.live.new" ]; then
-        rm -f "$RUN/quarantine.batch" "$RUN/guard.live.new"
+        safe_remove_all "$RUN/quarantine.batch" "$RUN/guard.live.new"
         identity_fault_mark
         return 1
     fi
-    mv -f "$RUN/guard.live.new" "$RUN/guard.live" || {
-        rm -f "$RUN/quarantine.batch"
+    safe_replace "$RUN/guard.live.new" "$RUN/guard.live" || {
+        safe_remove "$RUN/quarantine.batch"
         identity_fault_mark
         return 1
     }
-    rm -f "$RUN/quarantine.batch"
+    safe_remove "$RUN/quarantine.batch"
     quarantine_mark
 }
+
 guard_identity_matches() {
     local ld cd4 fd4
     ld=$(l3 lan); cd4=$(device "$c4"); fd4=$(device "$f4")
@@ -739,14 +842,14 @@ refresh_guard() {
         quarantine_identity "$ld"
         return 1
     fi
-    guard_file active >"$RUN/renew.guard" && guard_set "$RUN/renew.guard"
+    guard_file active | private_write "$RUN/renew.guard" && guard_set "$RUN/renew.guard"
 }
 tick() (
     local manual=0 rc now retry generation attempted=0 waiting=0
     flock -x -n 7 && flock -s -n 8 || return 0
     options
-    [ "$enabled" = 1 ] || { rm -f "$RUN/login" "$RUN/auth_time"; return 0; }
-    rm -f "$RUN/recheck"
+    [ "$enabled" = 1 ] || { safe_remove_all "$RUN/login" "$RUN/auth_time"; return 0; }
+    safe_remove "$RUN/recheck"
     # Refresh the owned forwarding guard before evaluating the authentication
     # gate. A postcheck failure must block probes/logins without skipping guard
     # maintenance for an otherwise healthy generation.
@@ -754,13 +857,13 @@ tick() (
     # generation must not be allowed to quarantine or rewrite live forwarding
     # rules while it is already unable to restore the previous configuration.
     if ! recovery_ready || ! locked refresh_guard || ! ready; then
-        rm -f "$RUN/login" "$RUN/auth_time"
+        safe_remove_all "$RUN/login" "$RUN/auth_time"
         authstate '配置、接口或保护规则有变，请检查后重新应用'
         return 0
     fi
     generation=$(sha "$ETC/config/campus_dualwan")
-    if ! uses_campus; then rm -f "$RUN/login"; return 0; fi
-    [ ! -f "$RUN/login" ] || { manual=1; rm -f "$RUN/login"; }
+    if ! uses_campus; then safe_remove "$RUN/login"; return 0; fi
+    [ ! -f "$RUN/login" ] || { manual=1; safe_remove "$RUN/login"; }
     # Network probes do not block a save. Only publish results for this
     # exact generation, including when a slow probe overlaps a mode change.
     flock -u 8 || return 1
@@ -781,7 +884,7 @@ queue_login() (
     options
     recovery_ready && ready && uses_campus &&
         "$SELF" running >/dev/null 2>&1 || return 1
-    : >"$RUN/login"
+    : | private_write "$RUN/login"
 ) 8>>"$RPCGUARD"
 active_path() {
     local fam=$1 cmd
@@ -907,11 +1010,11 @@ run_service() {
 case "${1-}" in
     status) status_json;;
     apply) prep && locked apply_locked apply || exit 1
-        rm -f "$RUN/login" "$RUN/auth" "$RUN/auth_time"
+        safe_remove_all "$RUN/login" "$RUN/auth" "$RUN/auth_time"
         if [ "$(cfg enabled)" = 1 ]; then
-            : >"$RUN/recheck"
+            : | private_write "$RUN/recheck" || exit 1
         else
-            rm -f "$RUN/recheck" "$RUN/backoff" "$RUN/retry"
+            safe_remove_all "$RUN/recheck" "$RUN/backoff" "$RUN/retry"
             if "$SELF" running >/dev/null 2>&1; then
                 "$SELF" stop || note '已还原线路，检测服务尚未退出'
             fi
