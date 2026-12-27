@@ -38,7 +38,7 @@ class ViewContract(unittest.TestCase):
     def test_translation_fallback_contract(self):
         view = VIEW.read_text()
         helper = re.search(
-            r"function t\\(message\\) \\{ return typeof _ === 'function' \\? _\\(message\\) : message; \\}",
+            r"function t\(message\) \{ return typeof _ === 'function' \? _\(message\) : message; \}",
             view,
         )
         self.assertIsNotNone(helper)
