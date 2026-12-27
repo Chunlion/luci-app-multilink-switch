@@ -147,6 +147,23 @@ function cleanStage() {
 	if (current && !fs.unlink(STAGE+'/'+CFG)) return false;
 	return fs.rmdir(STAGE);
 }
+function lstatOrMissing(path) {
+	let s=fs.lstat(path);
+	if (s) return s;
+	let err=fs.error();
+	return err && match(err,/(No such file or directory|ENOENT)/) ? null : false;
+}
+function clearRpcLock() {
+	// lstat is intentional: a symlink, regular file, or other non-directory
+	// must never turn LOCK+'/pid' into a path outside the lock root.
+	let root=lstatOrMissing(LOCK);
+	if (root===false || root==null) return root===null;
+	if (root.type!='dir') return false;
+	let pid=lstatOrMissing(LOCK+'/pid');
+	if (pid===false) return false;
+	if (pid && (!singleStageFile(pid) || !fs.unlink(LOCK+'/pid'))) return false;
+	return fs.rmdir(LOCK);
+}
 function optionValue(v) {
 	return type(v)=='bool'?(v?'1':'0'):sprintf('%s',v);
 }
@@ -178,7 +195,7 @@ function apply(req) {
 	if (!guard || !guard.lock('xn')) return fail('另一个设置请求正在处理，请稍后再试。');
 	let result, candidate, swapped=false;
 	try {
-		fs.unlink(LOCK+'/pid'); fs.rmdir(LOCK);
+		if (!clearRpcLock()) die('lock');
 		if (!fs.mkdir(LOCK,0700) || !writePrivate(LOCK+'/pid',fs.readlink('/proc/self')+'\n'))
 			die('lock');
 		if (!privateConfig()) die('file');
@@ -218,7 +235,9 @@ function apply(req) {
 		else result.revision=revision();
 	}
 	if (result.ok) result.revision=revision();
-	cleanStage(); fs.unlink(LOCK+'/pid'); fs.rmdir(LOCK); guard.close();
+	cleanStage();
+	if (!clearRpcLock() && result.ok) result=fail('未能安全清理设置锁，请稍后重试。');
+	guard.close();
 	return result;
 }
 function readBody() {
