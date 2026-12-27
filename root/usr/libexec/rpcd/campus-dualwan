@@ -31,7 +31,7 @@ function revision() {
 	return s ? sprintf('%s-%s',s.inode,s.mtime) : '';
 }
 function get() {
-	let guard=fs.open(GUARD,'ae',0600);
+	let guard=guardOpen('ae');
 	if (!guard || !guard.lock('sn')) return fail('正在应用设置，请稍后刷新页面。');
 	if (!privateConfig()) return fail('请确认插件配置属于 root，且仅 root 可读写。');
 	let u=cursor(), o=u.get_all(CFG,'main');
@@ -107,6 +107,22 @@ function writePrivate(path,data) {
 function singleStageFile(s) {
 	let links=s ? (s.nlink ?? s.links) : 0;
 	return !!s && s.type=='file' && links===1;
+}
+function guardArtifact() {
+    // GUARD is a private regular lock artifact. lstat is deliberately used
+    // before opening so symlinks, directories, FIFOs, and hardlinks fail
+    // closed instead of redirecting or sharing an external inode.
+    let s=lstatOrMissing(GUARD);
+    if (s===false) return null;
+    if (s==null) {
+        if (!writePrivate(GUARD,'')) return null;
+        s=lstatOrMissing(GUARD);
+    }
+    return s && s.type=='file' && singleStageFile(s) ? s : null;
+}
+function guardOpen(mode) {
+    if (!guardArtifact()) return null;
+    return fs.open(GUARD,mode,0600);
 }
 function cleanStage() {
 	let root=fs.lstat(STAGE);
