@@ -71,7 +71,7 @@ return view.extend({
 			return el('p', {class:'alert-message error'}, (loaded && loaded.message) || '未能读取双线路设置。请确认插件和 rpcd 已加载。');
 		const c = ro ? {} : loaded.config, names = ro ? [] : loaded.interfaces.filter(s => typeof s === 'string');
 		const controls = {}, states = {};
-		let busy = false, dirty = false, revision = 0, savedRevision = loaded && loaded.revision;
+		let busy = false, actionInFlight = false, dirty = false, revision = 0, savedRevision = loaded && loaded.revision;
 		const root = el('div', {class:'cdw'},
 			el('link', {rel:'stylesheet', href:L.resource('view/campus-dualwan.css')}),
 			el('h1', {}, '校园网与 F50'),
@@ -141,7 +141,7 @@ return view.extend({
 			return request;
 		}
 		const refreshWhenVisible = () => {
-			if (!document.hidden && needsRefresh && !refreshPending && !busy) {
+			if (!document.hidden && needsRefresh && !refreshPending && !busy && !actionInFlight) {
 				needsRefresh = false;
 				refresh(true);
 			}
@@ -243,7 +243,7 @@ return view.extend({
 			return cfg;
 		}
 		function sync() {
-			box.disabled = busy || ro;
+			box.disabled = busy || actionInFlight || ro;
 			root.setAttribute('aria-busy', busy ? 'true' : 'false');
 			dirtyBanner.hidden = !dirty;
 			dirtyBanner.setAttribute('aria-hidden', dirty ? 'false' : 'true');
@@ -279,9 +279,9 @@ return view.extend({
 				if (!v6.disabled) used.push(v6.value);
 			}
 			const interfacesReady = !!cfg.campus_iface && !!cfg.f50_iface && cfg.campus_iface !== cfg.f50_iface;
-			loginButton.disabled = dirty || !enabled || !interfacesReady || (cfg.mode4 === 'f50' && !wants6('campus'));
-			undo.disabled = !dirty;
-			save.disabled = !dirty && !enabled;
+			loginButton.disabled = actionInFlight || dirty || !enabled || !interfacesReady || (cfg.mode4 === 'f50' && !wants6('campus'));
+			undo.disabled = actionInFlight || !dirty;
+			save.disabled = actionInFlight || (!dirty && !enabled);
 			save.textContent = busy ? '处理中…' : dirty || !enabled ? '保存并应用' : '重新应用';
 		}
 		undo.addEventListener('click', () => {
@@ -296,11 +296,29 @@ return view.extend({
 		controls.interval.required = controls.portal_ip.required = true;
 		const changed = () => { notify('',false); sync(); };
 		form.addEventListener('change', changed); form.addEventListener('input', changed);
+		function requestAction(fn) {
+			const worker = Promise.resolve().then(fn);
+			worker.then(releaseAction, releaseAction);
+			let timer;
+			const timeout = new Promise((resolve, reject) => {
+				timer = setTimeout(() => {
+					const error = new Error('action request timeout');
+					error.code = 'timeout';
+					reject(error);
+				}, ACTION_TIMEOUT_MS);
+			});
+			return Promise.race([worker, timeout]).finally(() => clearTimeout(timer));
+		}
+		function releaseAction() {
+			actionInFlight = false;
+			sync();
+			refreshWhenVisible();
+		}
 		loginButton.addEventListener('click', async () => {
-			if (ro || busy || loginButton.disabled) return;
-			busy = true; loginButton.textContent = '认证请求中…'; sync();
+			if (ro || busy || actionInFlight || loginButton.disabled) return;
+			actionInFlight = true; busy = true; loginButton.textContent = '认证请求中…'; sync();
 			try {
-				const res = await withTimeout(login(), ACTION_TIMEOUT_MS);
+				const res = await requestAction(login);
 				notify(res.message || '请查看认证状态。', !res.ok);
 				busy = false; sync(); await refresh(true);
 			} catch (error) {
@@ -312,13 +330,13 @@ return view.extend({
 			}
 		});
 		form.addEventListener('submit', async e => {
-			e.preventDefault(); if (busy || ro || save.disabled) return;
+			e.preventDefault(); if (busy || ro || actionInFlight || save.disabled) return;
 			if (!focusInvalid(form)) return;
 			const cfg = readForm();
 			const action = forget.checked ? 'clear' : pw.value ? 'set' : 'keep';
-			busy = true; sync();
+			actionInFlight = true; busy = true; sync();
 			try {
-				const res = await withTimeout(applyConfig(cfg, action, pw.value, savedRevision), ACTION_TIMEOUT_MS);
+				const res = await requestAction(() => applyConfig(cfg, action, pw.value, savedRevision));
 				if (res && typeof res.revision === 'string') savedRevision = res.revision;
 				if (!res || !res.ok) { notify((res && res.message) || '保存失败，未确认应用。',true); return; }
 				if (action !== 'keep') c.has_password = action === 'set';
