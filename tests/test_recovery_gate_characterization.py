@@ -7,7 +7,6 @@ valid.  Every case gets a fresh Core fixture and records the stock config,
 guard, and state bytes before the read/repair attempts.
 """
 import os
-import pathlib
 import subprocess
 
 import test_core
@@ -66,7 +65,7 @@ class RecoveryOwnershipGateCharacterization(test_core.Core):
         probe = self.t / "ready-probe"
         probe.write_text(
             code.replace(marker, "if false; then\n" + marker, 1)
-            + "\nfi\nprep\nready\n"
+            + "\nfi\nprep\noptions\nready\n"
         )
         probe.chmod(0o755)
         return subprocess.run(
