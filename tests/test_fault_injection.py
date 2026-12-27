@@ -176,7 +176,8 @@ esac
 """
 
     def test_guard_live_snapshot_failure_rolls_back_and_retry_is_clean(self):
-        previous, guard = self.changing_apply()
+        previous, _ = self.changing_apply()
+        previous_nft = (self.t / "nft").read_bytes()
         previous_run_guard = (self.t / "run/guard").read_bytes()
         self.replace_stub("nft", self.nft_once_on_live_snapshot())
         (self.t / "fail-live-once").touch()
