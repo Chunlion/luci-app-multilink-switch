@@ -29,7 +29,7 @@ python3 scripts/ci-test-summary.py
 
 ```sh
 OPENWRT_ROOTFS=/path/to/rootfs CDW_BROWSER_TESTS=1 CDW_UBUS_TESTS=1 CDW_NETNS_TESTS=1 \
-  python3 -m unittest discover -s tests -p 'test_*.py'
+  python3 scripts/ci-test-summary.py
 ```
 
 - 控制器使用固件 ash、awk、cmp 和 BusyBox flock，模拟 netifd、mwan3 和系统命令，检查禁用、重复应用、接口选择、网段重叠、外部修改和失败回滚。
