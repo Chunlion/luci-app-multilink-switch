@@ -362,5 +362,69 @@ esac
         self.assertIn("ip daddr != 192.168.0.1", (self.t / "nft").read_text())
 
 
+    def replace_nft_quarantine_snapshot_failure(self):
+        script = r"""#!/bin/sh
+case "$*" in
+  'list table inet fw4') exit 0 ;;
+  '-s list table inet campus_dualwan')
+    count=$(cat "$T/quarantine-live-count" 2>/dev/null || echo 0)
+    count=$((count + 1))
+    printf '%s\n' "$count" >"$T/quarantine-live-count"
+    if [ -f "$T/fail-quarantine-live" ] && [ "$count" -ge 2 ]; then
+      rm -f "$T/fail-quarantine-live"
+      : >"$T/quarantine-live-failed"
+      exit 1
+    fi
+    sed '/^delete table/d' "$T/nft"
+    ;;
+  'list table inet campus_dualwan'|'list chain inet campus_dualwan cdw_forward') [ -s "$T/nft" ] ;;
+  '-f '*)
+    if grep -q '^table inet campus_dualwan' "$2"; then
+      cp "$2" "$T/nft"
+    else
+      : >"$T/nft"
+    fi
+    ;;
+esac
+"""
+        path = self.bin / "nft"
+        if path.is_symlink():
+            path.unlink()
+        path.write_text(script)
+        path.chmod(0o755)
+
+    def test_quarantine_snapshot_failure_stays_unconfirmed(self):
+        self.change(mode4="campus")
+        self.cli("apply")
+        previous_live = (self.t / "run/guard.live").read_bytes()
+        foreign_rules = b"900: from all lookup 90\n"
+        foreign_tables = b"100.64.0.0/10 dev tailscale0 table 90\n"
+        (self.t / "foreign_rules").write_bytes(foreign_rules)
+        (self.t / "foreign_tables").write_bytes(foreign_tables)
+        self.replace_uci_f50_device("eth9")
+        self.replace_nft_quarantine_snapshot_failure()
+        (self.t / "fail-quarantine-live").touch()
+
+        self.run_steady_monitor_once()
+
+        # The quarantine transaction may block forwarding, but without a live
+        # snapshot it must not publish the quarantine marker or claim success.
+        self.assertTrue((self.t / "quarantine-live-failed").exists())
+        self.assertTrue((self.t / "run/identity_fault").exists())
+        self.assertFalse((self.t / "run/quarantine").exists())
+        self.assertEqual((self.t / "run/guard.live").read_bytes(), previous_live)
+        status = self.cli("status").stdout
+        self.assertIn("保护状态未确认", status)
+        self.assertNotIn("接口身份异常，已隔离", status)
+        self.assertNotIn("auth check campus", (self.t / "log").read_text())
+        self.assertEqual((self.t / "foreign_rules").read_bytes(), foreign_rules)
+        self.assertEqual((self.t / "foreign_tables").read_bytes(), foreign_tables)
+
+        before = (self.t / "nft").read_bytes()
+        self.cli("tick")
+        self.assertEqual((self.t / "nft").read_bytes(), before)
+        self.assertNotIn("auth check campus", (self.t / "log").read_text())
+
+
 if __name__ == "__main__":
     unittest.main()

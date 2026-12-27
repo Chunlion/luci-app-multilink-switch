@@ -176,7 +176,8 @@ esac
 """
 
     def test_guard_live_snapshot_failure_rolls_back_and_retry_is_clean(self):
-        previous, guard = self.changing_apply()
+        previous, _ = self.changing_apply()
+        previous_nft = (self.t / "nft").read_bytes()
         previous_run_guard = (self.t / "run/guard").read_bytes()
         self.replace_stub("nft", self.nft_once_on_live_snapshot())
         (self.t / "fail-live-once").touch()
@@ -187,7 +188,7 @@ esac
         # reinstalls the previously proven guard and keeps the transaction
         # retryable instead of leaving a half-owned table behind.
         self.assertEqual(self.stock.read_bytes(), previous)
-        self.assertEqual((self.t / "nft").read_bytes(), guard)
+        self.assertEqual((self.t / "nft").read_bytes(), previous_nft)
         self.assertEqual((self.t / "run/guard").read_bytes(), previous_run_guard)
         self.assertFalse((self.t / "run/identity_fault").exists())
         self.assert_transient_state_clean()
@@ -238,6 +239,75 @@ esac
         (self.t / "nft").write_bytes(owned_guard)
         self.cli("stop")
         self.assertFalse((self.t / "state").exists())
+
+
+    def nft_live_and_restore_fail(self):
+        return r"""#!/bin/sh
+case "$*" in
+  'list table inet fw4') exit 0 ;;
+  '-s list table inet campus_dualwan')
+    count=$(cat "$T/live-count" 2>/dev/null || echo 0)
+    count=$((count + 1))
+    printf '%s\n' "$count" >"$T/live-count"
+    if [ -f "$T/fail-live-restore" ] && [ "$count" -ge 3 ]; then
+      rm -f "$T/fail-live-restore"
+      : >"$T/live-failed"
+      exit 1
+    fi
+    sed '/^delete table/d' "$T/nft"
+    ;;
+  'list table inet campus_dualwan'|'list chain inet campus_dualwan cdw_forward') [ -s "$T/nft" ] ;;
+  '-f '*)
+    case "$2" in
+      *guard.restore)
+        if [ -f "$T/live-failed" ]; then
+          : >"$T/restore-failed"
+          exit 1
+        fi
+        ;;
+    esac
+    if grep -q '^table inet campus_dualwan' "$2"; then
+      cp "$2" "$T/nft"
+    else
+      : >"$T/nft"
+    fi
+    ;;
+esac
+"""
+    
+    def test_guard_snapshot_and_restore_failure_stays_unconfirmed(self):
+        previous, _ = self.changing_apply()
+        previous_run_guard = (self.t / "run/guard").read_bytes()
+        previous_run_live = (self.t / "run/guard.live").read_bytes()
+        foreign_rules = b"900: from all lookup 90\n"
+        foreign_tables = b"100.64.0.0/10 dev tailscale0 table 90\n"
+        (self.t / "foreign_rules").write_bytes(foreign_rules)
+        (self.t / "foreign_tables").write_bytes(foreign_tables)
+        self.replace_stub("nft", self.nft_live_and_restore_fail())
+        (self.t / "fail-live-restore").touch()
+
+        self.cli("apply", False)
+
+        # A failed live snapshot and failed recovery leave the last proven
+        # live snapshot intact, mark ownership unknown, and block auth. The
+        # transition guard may remain installed, but it is never trusted as
+        # healthy without a matching live snapshot.
+        self.assertTrue((self.t / "restore-failed").exists())
+        self.assertEqual(self.stock.read_bytes(), previous)
+        self.assertTrue((self.t / "nft").read_bytes())
+        self.assertEqual((self.t / "run/guard").read_bytes(), previous_run_guard)
+        self.assertEqual((self.t / "run/guard.live").read_bytes(), previous_run_live)
+        self.assertTrue((self.t / "run/identity_fault").exists())
+        status = self.cli("status").stdout
+        self.assertIn("保护状态未确认", status)
+        self.assertNotIn("已隔离", status)
+        self.cli("tick")
+        log = (self.t / "log").read_text()
+        self.assertNotIn("auth check campus", log)
+        self.assertNotIn("auth login campus", log)
+        self.assertEqual((self.t / "foreign_rules").read_bytes(), foreign_rules)
+        self.assertEqual((self.t / "foreign_tables").read_bytes(), foreign_tables)
+        self.assertTrue((self.t / "state").exists())
 
 
 if __name__ == "__main__":
