@@ -132,6 +132,11 @@ package_sha256=$package_sha256
 clean=$source_clean
 source_date_epoch=$source_date_epoch
 EOF
+python3 "$repo/tests/check_buildinfo.py" "$publish/BUILDINFO" \
+  --package "$out/$package" \
+  --makefile "$repo/Makefile" \
+  --source-commit "$source_commit" \
+  --source-date-epoch "$source_date_epoch"
 cp -R "$out/." "$publish/"
 # Publish only after all checks and metadata generation succeeded. Move the
 # previous directory aside first so a failed switch can restore it without loss.

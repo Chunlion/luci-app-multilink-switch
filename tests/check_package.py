@@ -11,7 +11,18 @@ import tempfile
 
 PKG = "luci-app-campus-dualwan"
 ROOT = pathlib.Path(__file__).resolve().parents[1] / "root"
+MAKEFILE = ROOT.parent / "Makefile"
 CFG = "etc/config/campus_dualwan"
+
+
+def package_versions():
+    text = MAKEFILE.read_text()
+    version = re.search(r"(?m)^PKG_VERSION:=([^\r\n]+)$", text)
+    release = re.search(r"(?m)^PKG_RELEASE:=([^\r\n]+)$", text)
+    assert version and release, "Makefile package version/release is missing"
+    version = version.group(1).strip()
+    release = release.group(1).strip()
+    return {f"{version}-{release}", f"{version}-r{release}"}
 
 
 def check(files, modes, conffiles, deps):
@@ -61,6 +72,12 @@ def ipk(p):
     assert b"IPKG_INSTROOT" in prerm and b"exit 1" in prerm, "IPK prerm must abort on failed restore"
     data = ctrl["control"][0].decode()
     assert f"Package: {PKG}\n" in data and "Architecture: all\n" in data, data
+    version = re.search(r"^Version: (\S+)$", data, re.M)
+    assert version and version.group(1) in package_versions(), (
+        "unexpected IPK package version",
+        version.group(1) if version else None,
+        package_versions(),
+    )
     deps = set(re.search(r"^Depends: (.+)$", data, re.M)[1].split(", "))
     check({n: x[0] for n, x in content.items()}, {n: x[1] for n, x in content.items()},
           ctrl["conffiles"][0].decode(), deps)
@@ -71,6 +88,12 @@ def apk(p, binpath, keys):
     subprocess.run([*cmd, "verify", p], check=True)
     data = subprocess.check_output([*cmd, "adbdump", p], text=True)
     assert f"  name: {PKG}\n" in data and "  arch: noarch\n" in data, data[:500]
+    version = re.search(r"^  version: (\S+)$", data, re.M)
+    assert version and version.group(1) in package_versions(), (
+        "unexpected APK package version",
+        version.group(1) if version else None,
+        package_versions(),
+    )
     for hook in ("post-install", "post-upgrade"):
         body = re.search(rf"^  {hook}: \|\n((?:    [^\n]*\n)+)", data, re.M)
         assert body and "/etc/init.d/rpcd reload" in body[1], f"{hook}: RPC plugin not refreshed"

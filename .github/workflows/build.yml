@@ -78,6 +78,16 @@ jobs:
           key: immutable-sdk-${{ runner.os }}-${{ matrix.version }}-ramips-mt7621
       - name: Build and verify package
         run: ./scripts/build-package.sh "${{ matrix.version }}"
+      - name: Validate deterministic BUILDINFO
+        run: |
+          mapfile -t packages < <(find "dist/${{ matrix.version }}" -maxdepth 1 -type f \
+            \( -name '*.ipk' -o -name '*.apk' \) -print)
+          test "${#packages[@]}" -eq 1
+          python3 tests/check_buildinfo.py "dist/${{ matrix.version }}/BUILDINFO" \
+            --package "${packages[0]}" \
+            --makefile Makefile \
+            --source-commit "$(git rev-parse HEAD)" \
+            --source-date-epoch "$(git show -s --format=%ct HEAD)"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: campus-dualwan-${{ matrix.version }}
