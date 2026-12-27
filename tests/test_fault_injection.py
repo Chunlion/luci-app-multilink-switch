@@ -177,6 +177,7 @@ esac
 
     def test_guard_live_snapshot_failure_rolls_back_and_retry_is_clean(self):
         previous, guard = self.changing_apply()
+        previous_run_guard = (self.t / "run/guard").read_bytes()
         self.replace_stub("nft", self.nft_once_on_live_snapshot())
         (self.t / "fail-live-once").touch()
 
@@ -187,7 +188,7 @@ esac
         # retryable instead of leaving a half-owned table behind.
         self.assertEqual(self.stock.read_bytes(), previous)
         self.assertEqual((self.t / "nft").read_bytes(), guard)
-        self.assertEqual((self.t / "run/guard").read_bytes(), guard)
+        self.assertEqual((self.t / "run/guard").read_bytes(), previous_run_guard)
         self.assertFalse((self.t / "run/identity_fault").exists())
         self.assert_transient_state_clean()
 
