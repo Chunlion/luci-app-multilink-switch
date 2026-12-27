@@ -65,7 +65,7 @@ return view.extend({
 			el('h1', {}, '校园网与 F50'),
 			el('p', {}, '设备始终连同一个 Wi-Fi。这里切换的是上网出口，不会修改 Wi-Fi 名称和密码。'));
 		const statusLine = el('p', {class:'cdw-note'});
-		const note = el('p', {id:'cdw-message', role:'status', 'aria-live':'polite', class:'cdw-msg'});
+		const note = el('p', {id:'cdw-message', role:'status', 'aria-live':'polite', tabindex:'-1', class:'cdw-msg'});
 		const grid = el('div', {class:'cdw-grid'});
 		for (const [k,label] of [['v4','IPv4 策略状态'],['v6','IPv6 策略状态'],['auth','校园网认证']]) {
 			states[k] = el('strong', {}, '待查询');
