@@ -152,7 +152,7 @@ class WatchdogCharacterization(test_core.Core):
         self.assertNotIn("eth9", (self.t / "nft").read_text())
         self.assertEqual(
             (self.t / "run/auth").read_text(),
-            "外网未验证，请检查校园网连接\\n",
+            "外网未验证，请检查校园网连接\n",
         )
 
     def test_gateway_route_loss_and_return_refreshes_owned_guard(self):
