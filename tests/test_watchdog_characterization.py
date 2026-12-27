@@ -186,6 +186,17 @@ class WatchdogCharacterization(test_core.Core):
         self.assertFalse((self.t / "running").exists())
         self.assertEqual((self.t / "nft").read_text(), "")
 
+    def test_direct_disable_then_monitor_iteration_restores_managed_state(self):
+        self.cli("apply")
+        self.change(enabled="0")
+
+        # A running monitor must use the same guarded apply path when a
+        # committed direct disable is observed between polls.
+        self.run_steady_monitor_once()
+        self.assertFalse((self.t / "state").exists())
+        self.assertFalse((self.t / "running").exists())
+        self.assertEqual((self.t / "nft").read_text(), "")
+
     def test_usb_device_identity_change_is_not_reconciled_currently(self):
         self.change(mode4="campus")
         self.cli("apply")
