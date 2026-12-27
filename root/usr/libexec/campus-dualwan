@@ -421,6 +421,7 @@ apply_locked() {
     if [ "$first" = 0 ] && [ "$was" = 1 ] && unchanged "$RUN/candidate" && postcheck; then
         start_monitor "$source" || { bad '无法启动线路检测服务'; return 1; }
         guard_set "$RUN/active.guard" || { bad '防火墙保护规则未安装'; return 1; }
+        rm -f "$RUN/identity_fault"
         note '已应用；仅管理 LAN 转发的新连接'
         return 0
     fi
@@ -439,7 +440,10 @@ apply_locked() {
             "$MW" start >/dev/null 2>&1 && postcheck && unchanged "$RUN/candidate" &&
             guard_set "$RUN/active.guard" || err='应用检查失败'
     fi
-    if [ -z "$err" ]; then start_monitor "$source" || err='无法启动线路检测服务'; fi
+    if [ -z "$err" ]; then
+        rm -f "$RUN/identity_fault"
+        start_monitor "$source" || err='无法启动线路检测服务'
+    fi
     if [ -z "$err" ]; then mv "$STATE/next.sha" "$STATE/installed.sha" || err='无法写入托管状态'; fi
     if [ -n "$err" ]; then
         if rollback "$old" "$was"; then
@@ -465,6 +469,7 @@ restore_locked() {
        unchanged "$RUN/before" && putconfig "$STATE/original" &&
        { [ "$(cat "$STATE/was_running")" != 1 ] || "$MW" start >/dev/null 2>&1; } &&
        unchanged "$STATE/original" && : >"$RUN/empty" && guard_set "$RUN/empty"; then
+        rm -f "$RUN/identity_fault"
         clean_state && note '已恢复启用前的 mwan3 配置'
         return 0
     fi
@@ -479,7 +484,8 @@ authstate() {
 }
 uses_campus() { wants "$m4" campus || wants "$m6" campus; }
 ready() {
-    [ "$enabled" = 1 ] && committed campus_dualwan && committed network &&
+    [ "$enabled" = 1 ] && [ ! -e "$RUN/identity_fault" ] &&
+        committed campus_dualwan && committed network &&
         committed mwan3 && owns_config && "$MW" running >/dev/null 2>&1 &&
         render | cmp -s - "$ETC/config/mwan3" &&
         postcheck
@@ -521,13 +527,80 @@ publish_health() (
     [ "$target" = online ] && action=connected || action=disconnected
     ACTION=$action INTERFACE=$c4 DEVICE=$dev sh "$HOOK" >/dev/null 2>&1
 ) 8>>"$RPCGUARD"
+identity_fault_mark() {
+    local msg='接口身份发生变化，已进入隔离，请重新应用'
+    printf '%s\\n' "$msg" >"$RUN/identity_fault.tmp" &&
+        mv -f "$RUN/identity_fault.tmp" "$RUN/identity_fault"
+    note "$msg"
+    return 1
+}
+quarantine_file() {
+    local lan=$1
+    # This table intentionally names only the current LAN device. It blocks
+    # forwarding sourced from LAN without guessing either WAN after a USB
+    # re-enumeration, while leaving router INPUT/OUTPUT and foreign tables alone.
+    printf '# quarantine %s\\n' "$lan"
+    printf 'table inet campus_dualwan {\\n chain cdw_quarantine {\\n'
+    printf ' type filter hook forward priority -5; policy accept;\\n'
+    printf ' iifname "%s" counter drop\\n }\\n}\\n' "$lan"
+}
+quarantine_identity() {
+    local lan=$1
+    [ -n "$lan" ] || { identity_fault_mark; return 1; }
+    # Once blocked, do not rewrite a table on every poll. This also makes
+    # repeated identity faults idempotent and keeps the original fault evidence.
+    [ -e "$RUN/identity_fault" ] && return 1
+    # Ownership is checked before any nft write. A foreign or untracked table
+    # is never deleted, flushed, or adopted; only the blocked marker is written.
+    guard_owned || { identity_fault_mark; return 1; }
+    quarantine_file "$lan" >"$RUN/quarantine.guard.new" || {
+        identity_fault_mark
+        return 1
+    }
+    {
+        echo 'delete table inet campus_dualwan'
+        cat "$RUN/quarantine.guard.new"
+    } >"$RUN/quarantine.batch" || {
+        rm -f "$RUN/quarantine.guard.new" "$RUN/quarantine.batch"
+        identity_fault_mark
+        return 1
+    }
+    # nft -f applies one transaction: an error rolls back delete+replacement.
+    if ! nft -f "$RUN/quarantine.batch" >/dev/null; then
+        rm -f "$RUN/quarantine.guard.new" "$RUN/quarantine.batch"
+        identity_fault_mark
+        return 1
+    fi
+    mv -f "$RUN/quarantine.guard.new" "$RUN/guard" || {
+        rm -f "$RUN/quarantine.batch"
+        identity_fault_mark
+        return 1
+    }
+    if ! nft -s list table inet campus_dualwan >"$RUN/guard.live.new" ||
+       [ ! -s "$RUN/guard.live.new" ]; then
+        rm -f "$RUN/quarantine.batch" "$RUN/guard.live.new"
+        identity_fault_mark
+        return 1
+    fi
+    mv -f "$RUN/guard.live.new" "$RUN/guard.live"
+    rm -f "$RUN/quarantine.batch"
+    identity_fault_mark
+}
 refresh_guard() {
     local ld cd4 fd4
     # Renew only the private gateway exception on DHCP/USB changes. Do not
     # silently move forwarding rules or credentials onto another device.
-    ld=$(l3 lan); cd4=$(device "$c4"); fd4=$(device "$f4")
-    devname "$ld" && devname "$cd4" && devname "$fd4" &&
-        grep -Fxq "# active $ld $cd4 $fd4" "$RUN/guard" || return 1
+    ld=$(l3 lan)
+    if ! devname "$ld"; then
+        identity_fault_mark
+        return 1
+    fi
+    cd4=$(device "$c4"); fd4=$(device "$f4")
+    if ! devname "$cd4" || ! devname "$fd4" ||
+       ! grep -Fxq "# active $ld $cd4 $fd4" "$RUN/guard"; then
+        quarantine_identity "$ld"
+        return 1
+    fi
     guard_file active >"$RUN/renew.guard" && guard_set "$RUN/renew.guard"
 }
 tick() (
@@ -613,18 +686,22 @@ status_json() {
     local v4='未托管' v6='未托管' a detail updated checked='' campus f50 managed=0
     detail=$(cat "$RUN/detail" 2>/dev/null)
     if [ "$enabled" = 1 ]; then
-        if owns_config && "$MW" running >/dev/null 2>&1 &&
-           guard_owned && postcheck; then
+        if [ -e "$RUN/identity_fault" ]; then
+            v4='接口身份异常，已隔离'; v6=$v4
+            a='接口身份已变化，已隔离，请重新应用'
+            detail=$(cat "$RUN/identity_fault" 2>/dev/null)
+        elif owns_config && "$MW" running >/dev/null 2>&1 &&
+             guard_owned && postcheck; then
             managed=1
             v4=$(active_path 4); v6=$(active_path 6)
         else
             v4='规则异常，未确认出口'; v6=$v4
         fi
-        if ! uses_campus; then a='未选用校园网'
-        elif [ "$managed" != 1 ]; then a='策略未就绪'
+        if [ -z "$a" ] && ! uses_campus; then a='未选用校园网'
+        elif [ -z "$a" ] && [ "$managed" != 1 ]; then a='策略未就绪'
         elif ! "$SELF" running >/dev/null 2>&1; then a='检测服务未运行'
         elif [ -f "$RUN/login" ] || [ -f "$RUN/recheck" ]; then a='等待检测'
-        else
+        elif [ -z "$a" ]; then
             a=$(cat "$RUN/auth" 2>/dev/null)
             checked=$(cat "$RUN/auth_time" 2>/dev/null)
         fi
