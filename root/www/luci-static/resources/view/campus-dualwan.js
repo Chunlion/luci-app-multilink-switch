@@ -281,7 +281,7 @@ return view.extend({
 			let error = root.querySelector('#' + id);
 			if (message) {
 				if (!error) {
-					error = el('small', {id:id, class:'cdw-error', role:'status', 'aria-live':'polite'});
+					error = el('small', {id:id, class:'cdw-error', role:'alert', 'aria-live':'assertive', 'aria-atomic':'true'});
 					n.parentNode.appendChild(error);
 				}
 				if (error.textContent !== message) error.textContent = message;
