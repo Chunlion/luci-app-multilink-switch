@@ -128,7 +128,23 @@ return view.extend({
 		}
 		let refreshPending = false, pendingRefresh = null, needsRefresh = false;
 		let disposed = false, pollEntry = null, seenConnected = false;
-		let onVisibilityChange = null, onFocus = null;
+		let onVisibilityChange = null, onFocus = null, onBeforeUnload = null;
+		let beforeUnloadAttached = false;
+		onBeforeUnload = ro ? null : event => {
+			if (!dirty) return;
+			event.preventDefault();
+			event.returnValue = '';
+		};
+		function syncBeforeUnload() {
+			if (!onBeforeUnload) return;
+			if (dirty && !beforeUnloadAttached) {
+				window.addEventListener('beforeunload', onBeforeUnload);
+				beforeUnloadAttached = true;
+			} else if (!dirty && beforeUnloadAttached) {
+				window.removeEventListener('beforeunload', onBeforeUnload);
+				beforeUnloadAttached = false;
+			}
+		}
 		function isDetached() {
 			if (!pollEntry && !seenConnected) return false;
 			if (typeof root.isConnected !== 'boolean' || root.isConnected) {
@@ -154,6 +170,10 @@ return view.extend({
 			pendingRefresh = null;
 			if (onVisibilityChange) document.removeEventListener('visibilitychange', onVisibilityChange);
 			if (onFocus) window.removeEventListener('focus', onFocus);
+			if (beforeUnloadAttached) {
+				window.removeEventListener('beforeunload', onBeforeUnload);
+				beforeUnloadAttached = false;
+			}
 			if (pollEntry) {
 				if (typeof poll.remove === 'function') poll.remove(pollEntry);
 				pollEntry = null;
@@ -345,6 +365,7 @@ return view.extend({
 			if (forget.checked) pw.value = '';
 			const cfg = readForm();
 			dirty = forget.checked || !!pw.value || Object.keys(cfg).some(k => cfg[k] !== c[k]);
+			syncBeforeUnload();
 			const changedTarget = ['username','campus_iface','portal_ip'].some(k => cfg[k] !== c[k]);
 			setValidity(pw, c.has_password && changedTarget && !forget.checked && !pw.value ?
 				'更换账号、校园网接口或认证地址后，请重新输入密码或清除已保存的密码。' : '');
