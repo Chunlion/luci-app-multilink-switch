@@ -137,7 +137,7 @@ function changed(o,v,action,pw) {
 	return action!='keep' && (o.password ?? '')!==pw;
 }
 function stage(old,v,action,pw) {
-	cleanStage();
+	if (!cleanStage()) return false;
 	if (!fs.mkdir(STAGE,0700) || !fs.mkdir(STAGE+'/delta',0700) || !writePrivate(STAGE+'/'+CFG,old)) return false;
 	let u=cursor(STAGE,STAGE+'/delta');
 	if (!u.get(CFG,'main')) return false;
