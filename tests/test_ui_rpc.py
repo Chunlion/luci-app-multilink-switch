@@ -70,7 +70,7 @@ class ViewContract(unittest.TestCase):
         self.assertIn('ACTION_TIMEOUT_MS', view)
         self.assertIn('actionInFlight', view)
         self.assertIn('requestAction', view)
-        self.assertIn('worker.then(releaseAction, releaseAction)', view)
+        self.assertIn('worker.then(() => releaseAction(n), () => releaseAction(n))', view)
         self.assertIn('withTimeout(getStatus()', view)
         self.assertIn('withTimeout(getConfig()', view)
         self.assertIn("error.code = 'timeout'", view)
