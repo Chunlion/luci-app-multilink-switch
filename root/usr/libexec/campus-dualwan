@@ -615,15 +615,16 @@ guard_identity_matches() {
         grep -Fxq "# active $ld $cd4 $fd4" "$RUN/guard"
 }
 refresh_guard() {
-    local ld
+    local ld cd4 fd4
     # Renew only the private gateway exception on DHCP/USB changes. Do not
     # silently move forwarding rules or credentials onto another device.
-    ld=$(l3 lan)
+    ld=$(l3 lan); cd4=$(device "$c4"); fd4=$(device "$f4")
     if ! devname "$ld"; then
         identity_fault_mark
         return 1
     fi
-    if ! guard_identity_matches; then
+    if ! devname "$cd4" || ! devname "$fd4" ||
+       ! grep -Fxq "# active $ld $cd4 $fd4" "$RUN/guard"; then
         quarantine_identity "$ld"
         return 1
     fi
