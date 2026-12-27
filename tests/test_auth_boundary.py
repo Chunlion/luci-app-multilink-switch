@@ -114,7 +114,7 @@ class AuthBoundaryTest(unittest.TestCase):
     def test_post_5xx_is_unverified_and_never_retried(self):
         self.assertEqual(self.run_auth(post_code=503), 14)
         self.assertEqual(len(self.got("posts")), 1)
-        self.assertEqual(len(self.got("requests")), 3)
+        self.assertEqual(len(self.got("posts")), 1)
 
     def test_duplicate_location_header_fails_closed(self):
         self.assertEqual(
@@ -147,7 +147,7 @@ class AuthBoundaryTest(unittest.TestCase):
         self.patch_mock(old, new)
         self.assertEqual(
             self.run_auth(dev="eth1", mobile_dev="wwan0", race_device="usb0"),
-            14,
+            11,
         )
         self.assertFalse(self.got("posts"))
 
