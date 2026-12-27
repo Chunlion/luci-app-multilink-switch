@@ -13,7 +13,7 @@ jobs:
       matrix:
         version: ['24.10.7', '25.12.2']
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Install SDK prerequisites
         run: |
           sudo apt-get update
@@ -57,13 +57,13 @@ jobs:
           python3 -m unittest discover -s tests -p 'review_*.py'
           for t in tests/test_*.sh; do [ ! -f "$t" ] || bash "$t"; done
           for t in tests/test_*.js; do [ ! -f "$t" ] || node "$t"; done
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: ~/.cache/campus-dualwan/
           key: immutable-sdk-${{ runner.os }}-${{ matrix.version }}-ramips-mt7621
       - name: Build and verify package
         run: ./scripts/build-package.sh "${{ matrix.version }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: campus-dualwan-${{ matrix.version }}
           path: dist/${{ matrix.version }}/
