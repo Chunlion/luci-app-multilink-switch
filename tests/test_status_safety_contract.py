@@ -81,7 +81,6 @@ class StatusReadSafetyContracts(unittest.TestCase):
         for name in RUN_ARTIFACTS_WITH_TRANSIENTS:
             self.assertIn(name, self.inventory)
 
-    @unittest.expectedFailure
     def test_status_entrypoint_proves_run_before_any_read(self):
         """status must fail closed when a pre-existing RUN alias is present."""
         self.assertTrue(
@@ -89,7 +88,6 @@ class StatusReadSafetyContracts(unittest.TestCase):
             "status must run prep/run_artifacts_safe before reading RUN markers",
         )
 
-    @unittest.expectedFailure
     def test_guard_owned_proves_guard_and_live_before_cmp(self):
         """A guard/live alias must never be followed by the ownership cmp."""
         body = _function_body(self.source, "guard_owned", "guard_set")
@@ -98,7 +96,6 @@ class StatusReadSafetyContracts(unittest.TestCase):
             "guard_owned must validate guard and guard.live as regular single-link files",
         )
 
-    @unittest.expectedFailure
     def test_guard_identity_proves_guard_before_grep(self):
         """Identity matching must not grep a symlink, hardlink, or dangling alias."""
         body = _function_body(self.source, "guard_identity_matches", "refresh_guard")
@@ -107,7 +104,6 @@ class StatusReadSafetyContracts(unittest.TestCase):
             "guard_identity_matches must validate the guard pair before grep",
         )
 
-    @unittest.expectedFailure
     def test_status_marker_reads_are_behind_the_same_proof(self):
         """detail/auth/fault reads must share the fail-closed artifact proof."""
         status = _function_body(self.source, "status_json", "reconcile")
@@ -122,7 +118,6 @@ class StatusReadSafetyContracts(unittest.TestCase):
             f"status reads {reads} without a strict RUN artifact proof",
         )
 
-    @unittest.expectedFailure
     def test_isolation_claim_requires_validated_quarantine_and_live_pair(self):
         """The isolated label needs a trusted marker and a trusted live snapshot."""
         status = _function_body(self.source, "status_json", "reconcile")
@@ -160,7 +155,6 @@ class NativeStatusAliasFixture(unittest.TestCase):
         else:
             target.symlink_to(outside.with_name(outside.name + ".missing"))
 
-    @unittest.expectedFailure
     def test_status_rejects_all_state_aliases(self):
         """No alias may leak content or produce a healthy/isolated status."""
         failures = []
