@@ -379,6 +379,7 @@ guard_file() {
 }
 owns_config() {
     [ ! -L "$ETC/config/mwan3" ] && [ -f "$ETC/config/mwan3" ] || return 1
+    [ ! -L "$STATE" ] && [ -d "$STATE" ] || return 1
     state_artifacts_safe || return 1
     local digest; digest=$(sha "$ETC/config/mwan3"); [ "${#digest}" = 64 ] || return 1
     [ "$digest" = "$(cat "$STATE/installed.sha" 2>/dev/null)" ] ||
