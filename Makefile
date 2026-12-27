@@ -59,7 +59,7 @@ case "$${1:-remove}" in
 	*) exit 0 ;;
 esac
 if [ ! -x /etc/init.d/campus-dualwan ]; then
-	[ ! -e /etc/campus-dualwan-state ] || {
+	[ ! -e /etc/campus-dualwan-state ] && [ ! -L /etc/campus-dualwan-state ] || {
 		echo "campus-dualwan: init script missing; refusing to remove managed state" >&2
 		exit 1
 	}
