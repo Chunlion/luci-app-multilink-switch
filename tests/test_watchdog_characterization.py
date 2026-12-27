@@ -147,7 +147,7 @@ class WatchdogCharacterization(test_core.Core):
         self.run_steady_monitor_once()
 
         self.assertEqual((self.t / "nft").read_bytes(), before)
-        self.assertIn("配置、接口或保护规则有变", self.cli("status").stdout)
+        self.assertIn("配置、接口或保护规则有变", (self.t / "run/auth").read_text())
 
     def test_gateway_route_loss_and_return_refreshes_owned_guard(self):
         self.change(mode4="campus")
