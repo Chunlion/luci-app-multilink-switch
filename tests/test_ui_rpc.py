@@ -49,7 +49,7 @@ class ViewContract(unittest.TestCase):
         self.assertIn("await refresh(true)", view)
         self.assertIn('IPv4 已安装策略', view)
         self.assertIn('校园网 IPv4 健康', view)
-        self.assertIn("'role':'alert'", view)
+        self.assertIn("setAttribute('role', failed ? 'alert'", view)
         self.assertIn('cdw-dirty-banner', view)
         self.assertIn('cdw-legend', view)
         self.assertIn('固定模式不会自动回退', view)
