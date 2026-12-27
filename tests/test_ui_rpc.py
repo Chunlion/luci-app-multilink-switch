@@ -19,6 +19,28 @@ APP = PROJ / 'root/usr/libexec/rpcd/campus-dualwan'
 VIEW = PROJ / 'root/www/luci-static/resources/view/campus-dualwan.js'
 CONFIG = PROJ / 'root/etc/config/campus_dualwan'
 ROOTFS = os.environ.get('OPENWRT_ROOTFS')
+def _find_chromium():
+    candidate = os.environ.get('CHROMIUM_BIN')
+    if candidate:
+        return candidate if Path(candidate).is_file() else shutil.which(candidate)
+    for name in ('chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable'):
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
+
+BROWSER_BIN = _find_chromium()
+try:
+    import importlib.util
+    _PLAYWRIGHT_AVAILABLE = importlib.util.find_spec('playwright') is not None
+except (ImportError, ValueError):
+    _PLAYWRIGHT_AVAILABLE = False
+_BROWSER_TESTS_ENABLED = os.environ.get('CDW_BROWSER_TESTS') == '1' and bool(BROWSER_BIN) and _PLAYWRIGHT_AVAILABLE
+_BROWSER_SKIP_REASON = (
+    'set CDW_BROWSER_TESTS=1 and install Playwright plus Chromium'
+    if os.environ.get('CDW_BROWSER_TESTS') != '1'
+    else 'CDW_BROWSER_TESTS=1 requires an installed Playwright package and Chromium executable'
+)
 MODES = ['campus','f50','campus_first','f50_first','balance']
 BASE = dict(enabled=True, auto_login=True, mode4='campus_first', mode6='disabled',
             campus_iface='campus', f50_iface='wwan', campus_v6='', f50_v6='',
@@ -229,13 +251,13 @@ class NativeRpc(unittest.TestCase):
             p.wait(timeout=5)
 
 
-@unittest.skipUnless(os.environ.get('CDW_BROWSER_TESTS')=='1','set CDW_BROWSER_TESTS=1 with playwright + chromium')
+@unittest.skipUnless(_BROWSER_TESTS_ENABLED, _BROWSER_SKIP_REASON)
 class BrowserView(unittest.TestCase):
     def test_mobile_desktop_and_password_handling(self):
         from playwright.sync_api import sync_playwright
         css=VIEW.with_suffix('.css').read_text()
         with sync_playwright() as pw:
-            browser = pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN') or shutil.which('chromium'),args=['--no-sandbox'])
+            browser = pw.chromium.launch(executable_path=BROWSER_BIN,args=['--no-sandbox'])
             for width in [320,360,1080]:
                 page=browser.new_page(viewport={'width':width,'height':750})
                 page.set_content('<meta name="viewport" content="width=device-width">')
@@ -307,4 +329,231 @@ class BrowserView(unittest.TestCase):
                 self.assertEqual(page.locator('input').count(),0)
                 page.close()
             browser.close()
+    def test_delayed_action_timeout_blocks_duplicates_until_late_settle(self):
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=BROWSER_BIN, args=['--no-sandbox'])
+            page = browser.new_page(viewport={'width': 900, 'height': 700})
+            try:
+                page.set_content('<meta name="viewport" content="width=device-width"><body></body>')
+                page.evaluate("""() => {
+                    const nativeSetTimeout = window.setTimeout.bind(window);
+                    window.setTimeout = (fn, ms, ...args) =>
+                        nativeSetTimeout(fn, ms === 15000 ? 25 : ms, ...args);
+                    window.calls = [];
+                    window.loginCalls = 0;
+                    window.resolveLogin = null;
+                    window.view = {extend: x => x};
+                    window.L = {hasViewPermission: () => true, resource: () => 'data:text/css,'};
+                    window.poll = {add: () => {}};
+                    window.rpc = {declare: d => async (...args) => {
+                        window.calls.push({method: d.method, args: args});
+                        if (d.method === 'get')
+                            return {config: window.fixture, revision: 'initial',
+                                    interfaces: ['campus', 'wwan', 'campus6', 'wwan6']};
+                        if (d.method === 'status')
+                            return {v4: 'campus', v6: 'blocked', auth: '未检测',
+                                    detail: 'fixture', checked: 'now'};
+                        if (d.method === 'login') {
+                            window.loginCalls += 1;
+                            return new Promise(resolve => {
+                                window.resolveLogin = () =>
+                                    resolve({ok: true, message: '晚到的认证结果'});
+                            });
+                        }
+                        return {ok: true, message: '已应用。', revision: 'saved'};
+                    }};
+                }""")
+                page.evaluate("(c) => window.fixture = c", dict(BASE, has_password=False))
+                page.evaluate("(s) => window.app = Function(s)()", VIEW.read_text())
+                page.evaluate("async () => document.body.append(await window.app.render(await window.app.load()))")
+                status_before = page.evaluate(
+                    "window.calls.filter(c => c.method === 'status').length")
+                page.get_by_role('button', name='立即检查并认证').click()
+                page.wait_for_function("window.loginCalls === 1")
+                page.wait_for_function(
+                    "document.querySelector('#cdw-message').textContent.includes('超时')")
+                self.assertTrue(page.locator('button.cbi-button-action').is_disabled())
+                page.evaluate("""() => {
+                    document.querySelector('button.cbi-button-action')
+                        .dispatchEvent(new MouseEvent('click', {bubbles: true}));
+                }""")
+                page.wait_for_timeout(35)
+                self.assertEqual(page.evaluate("window.loginCalls"), 1)
+                page.evaluate("window.resolveLogin()")
+                page.wait_for_function(
+                    f"window.calls.filter(c => c.method === 'status').length === {status_before + 1}")
+                self.assertTrue(page.locator('button.cbi-button-action').is_enabled())
+                self.assertEqual(page.evaluate("window.loginCalls"), 1)
+            finally:
+                page.close()
+                browser.close()
+
+    def test_hidden_to_visible_refreshes_once(self):
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=BROWSER_BIN, args=['--no-sandbox'])
+            page = browser.new_page(viewport={'width': 900, 'height': 700})
+            try:
+                page.set_content('<meta name="viewport" content="width=device-width"><body></body>')
+                page.evaluate("""() => {
+                    window.calls = [];
+                    window.hiddenState = false;
+                    Object.defineProperty(document, 'hidden', {
+                        configurable: true, get: () => window.hiddenState
+                    });
+                    window.view = {extend: x => x};
+                    window.L = {hasViewPermission: () => true, resource: () => 'data:text/css,'};
+                    window.poll = {
+                        added: [],
+                        add(fn) { this.added.push(fn); }
+                    };
+                    window.rpc = {declare: d => async (...args) => {
+                        window.calls.push({method: d.method, args: args});
+                        if (d.method === 'get')
+                            return {config: window.fixture, revision: 'initial',
+                                    interfaces: ['campus', 'wwan', 'campus6', 'wwan6']};
+                        if (d.method === 'status')
+                            return {v4: 'campus', v6: 'blocked', auth: '未检测',
+                                    detail: 'fixture', checked: 'now'};
+                        return {ok: true, message: '已应用。', revision: 'saved'};
+                    }};
+                }""")
+                page.evaluate("(c) => window.fixture = c", dict(BASE, has_password=False))
+                page.evaluate("(s) => window.app = Function(s)()", VIEW.read_text())
+                page.evaluate("async () => document.body.append(await window.app.render(await window.app.load()))")
+                baseline = page.evaluate(
+                    "window.calls.filter(c => c.method === 'status').length")
+                page.evaluate("""() => {
+                    window.hiddenState = true;
+                    window.poll.added[0](true);
+                }""")
+                self.assertEqual(
+                    page.evaluate("window.calls.filter(c => c.method === 'status').length"),
+                    baseline)
+                page.evaluate("""() => {
+                    window.hiddenState = false;
+                    document.dispatchEvent(new Event('visibilitychange'));
+                }""")
+                page.wait_for_function(
+                    f"window.calls.filter(c => c.method === 'status').length === {baseline + 1}")
+                page.wait_for_timeout(30)
+                page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                page.wait_for_timeout(30)
+                self.assertEqual(
+                    page.evaluate("window.calls.filter(c => c.method === 'status').length"),
+                    baseline + 1)
+            finally:
+                page.close()
+                browser.close()
+
+    def test_view_remount_cleans_visibility_listeners_and_poll(self):
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=BROWSER_BIN, args=['--no-sandbox'])
+            page = browser.new_page(viewport={'width': 900, 'height': 700})
+            try:
+                page.set_content('<meta name="viewport" content="width=device-width"><body></body>')
+                page.evaluate("""() => {
+                    window.activeListeners = [];
+                    const originalDocumentAdd = document.addEventListener.bind(document);
+                    const originalDocumentRemove = document.removeEventListener.bind(document);
+                    const originalWindowAdd = window.addEventListener.bind(window);
+                    const originalWindowRemove = window.removeEventListener.bind(window);
+                    document.addEventListener = (type, fn, ...args) => {
+                        window.activeListeners.push({target: 'document', type, fn});
+                        return originalDocumentAdd(type, fn, ...args);
+                    };
+                    document.removeEventListener = (type, fn, ...args) => {
+                        window.activeListeners = window.activeListeners.filter(
+                            x => !(x.target === 'document' && x.type === type && x.fn === fn));
+                        return originalDocumentRemove(type, fn, ...args);
+                    };
+                    window.addEventListener = (type, fn, ...args) => {
+                        window.activeListeners.push({target: 'window', type, fn});
+                        return originalWindowAdd(type, fn, ...args);
+                    };
+                    window.removeEventListener = (type, fn, ...args) => {
+                        window.activeListeners = window.activeListeners.filter(
+                            x => !(x.target === 'window' && x.type === type && x.fn === fn));
+                        return originalWindowRemove(type, fn, ...args);
+                    };
+                    window.poll = {
+                        active: [],
+                        add(fn) { this.active.push(fn); },
+                        remove(fn) {
+                            this.active = this.active.filter(candidate => candidate !== fn);
+                        }
+                    };
+                    window.view = {extend: x => x};
+                    window.L = {hasViewPermission: () => true, resource: () => 'data:text/css,'};
+                    window.rpc = {declare: d => async (...args) => {
+                        if (d.method === 'get')
+                            return {config: window.fixture, revision: 'initial',
+                                    interfaces: ['campus', 'wwan', 'campus6', 'wwan6']};
+                        if (d.method === 'status')
+                            return {v4: 'campus', v6: 'blocked', auth: '未检测',
+                                    detail: 'fixture', checked: 'now'};
+                        return {ok: true, message: '已应用。', revision: 'saved'};
+                    }};
+                }""")
+                page.evaluate("(c) => window.fixture = c", dict(BASE, has_password=False))
+                page.evaluate("(s) => window.app = Function(s)()", VIEW.read_text())
+                page.evaluate("""async () => {
+                    const data = [
+                        {config: window.fixture, revision: 'initial',
+                         interfaces: ['campus', 'wwan', 'campus6', 'wwan6']},
+                        {v4: 'campus', v6: 'blocked', auth: '未检测',
+                         detail: 'fixture', checked: 'now'}
+                    ];
+                    document.body.append(window.app.render(data));
+                    window.firstMount = document.body.firstElementChild;
+                    const cleanup = window.app.destroy || window.app.unmount || window.app.cleanup;
+                    if (typeof cleanup === 'function') cleanup.call(window.app);
+                    document.body.replaceChildren();
+                    document.body.append(window.app.render(data));
+                }""")
+                self.assertTrue(
+                    page.evaluate("typeof window.app.destroy === 'function' || "
+                                  "typeof window.app.unmount === 'function' || "
+                                  "typeof window.app.cleanup === 'function'"),
+                    'view must expose a cleanup hook for repeated LuCI mounts')
+                self.assertEqual(page.evaluate("window.activeListeners.length"), 2)
+                self.assertEqual(page.evaluate("window.poll.active.length"), 1)
+            finally:
+                page.close()
+                browser.close()
+
+    def test_config_timeout_renders_actionable_chinese_message(self):
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=BROWSER_BIN, args=['--no-sandbox'])
+            page = browser.new_page(viewport={'width': 900, 'height': 700})
+            try:
+                page.set_content('<meta name="viewport" content="width=device-width"><body></body>')
+                page.evaluate("""() => {
+                    const nativeSetTimeout = window.setTimeout.bind(window);
+                    window.setTimeout = (fn, ms, ...args) =>
+                        nativeSetTimeout(fn, ms === 8000 ? 20 : ms, ...args);
+                    window.view = {extend: x => x};
+                    window.L = {hasViewPermission: () => true, resource: () => 'data:text/css,'};
+                    window.poll = {add: () => {}};
+                    window.rpc = {declare: d => async (...args) => {
+                        if (d.method === 'get') return new Promise(() => {});
+                        if (d.method === 'status')
+                            return {v4: 'campus', v6: 'blocked', auth: '未检测',
+                                    detail: 'fixture', checked: 'now'};
+                        return {ok: true};
+                    }};
+                }""")
+                page.evaluate("(s) => window.app = Function(s)()", VIEW.read_text())
+                text = page.evaluate("""async () => {
+                    const node = window.app.render(await window.app.load());
+                    return node.textContent;
+                }""")
+                self.assertEqual(text, '设置读取超时，请刷新重试。')
+            finally:
+                page.close()
+                browser.close()
+
 if __name__=='__main__': unittest.main()
