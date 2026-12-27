@@ -150,6 +150,76 @@ esac
         self.assertEqual(self.stock.read_bytes(), self.original_stock)
         self.assertFalse((self.t / "state").exists())
 
+    def nft_once_on_live_snapshot(self):
+        return r"""#!/bin/sh
+case "$*" in
+  'list table inet fw4') exit 0 ;;
+  '-s list table inet campus_dualwan')
+    count=$(cat "$T/live-count" 2>/dev/null || echo 0)
+    count=$((count + 1))
+    printf '%s\n' "$count" >"$T/live-count"
+    if [ -f "$T/fail-live-once" ] && [ "$count" -ge 3 ]; then
+      rm -f "$T/fail-live-once"
+      exit 1
+    fi
+    sed '/^delete table/d' "$T/nft"
+    ;;
+  'list table inet campus_dualwan'|'list chain inet campus_dualwan cdw_forward') [ -s "$T/nft" ] ;;
+  '-f '*)
+    if grep -q '^table inet campus_dualwan' "$2"; then
+      cp "$2" "$T/nft"
+    else
+      : >"$T/nft"
+    fi
+    ;;
+esac
+"""
+
+    def test_guard_live_snapshot_failure_rolls_back_and_retry_is_clean(self):
+        previous, guard = self.changing_apply()
+        previous_run_guard = (self.t / "run/guard").read_bytes()
+        self.replace_stub("nft", self.nft_once_on_live_snapshot())
+        (self.t / "fail-live-once").touch()
+
+        self.cli("apply", False)
+
+        # The candidate was never committed without a live snapshot. Recovery
+        # reinstalls the previously proven guard and keeps the transaction
+        # retryable instead of leaving a half-owned table behind.
+        self.assertEqual(self.stock.read_bytes(), previous)
+        self.assertEqual((self.t / "nft").read_bytes(), guard)
+        self.assertEqual((self.t / "run/guard").read_bytes(), previous_run_guard)
+        self.assertFalse((self.t / "run/identity_fault").exists())
+        self.assert_transient_state_clean()
+
+        self.cli("apply")
+        self.cli("stop")
+        self.assertEqual(self.stock.read_bytes(), self.original_stock)
+        self.assertFalse((self.t / "state").exists())
+
+    def test_unchanged_guard_snapshot_failure_preserves_state(self):
+        self.cli("apply")
+        previous = self.stock.read_bytes()
+        guard = (self.t / "nft").read_bytes()
+        saved = (self.t / "run/guard").read_bytes()
+
+        self.replace_stub("nft", r"""#!/bin/sh
+case "$*" in
+  'list table inet fw4') exit 0 ;;
+  'list table inet campus_dualwan') [ -s "$T/nft" ] ;;
+  '-s list table inet campus_dualwan') exit 1 ;;
+  *) exit 0 ;;
+esac
+""")
+        self.cli("apply", False)
+
+        # The unchanged fast path fails its ownership proof before writing.
+        self.assertEqual(self.stock.read_bytes(), previous)
+        self.assertEqual((self.t / "nft").read_bytes(), guard)
+        self.assertEqual((self.t / "run/guard").read_bytes(), saved)
+        self.assertFalse((self.t / "run/identity_fault").exists())
+        self.assert_transient_state_clean()
+
     def test_foreign_nft_table_rejects_apply_without_mutation(self):
         self.cli("apply")
         previous_config = self.stock.read_bytes()

@@ -268,23 +268,68 @@ guard_owned() {
 guard_set() {
     # Install a transaction/selection guard only on LAN forwarding out the two managed
     # uplinks. Scope excludes router OUTPUT and wireless/LAN device configuration.
-    local file=$1 exists=0
+    local file=$1 exists=0 old_guard="$RUN/guard.rollback" old_live="$RUN/guard.live.rollback" restore="$RUN/guard.restore"
+    rm -f "$old_guard" "$old_live" "$restore"
     if nft list table inet campus_dualwan >/dev/null 2>&1; then
         guard_owned || return 1
         cmp -s "$file" "$RUN/guard" && return 0
         exists=1
+        cp "$RUN/guard" "$old_guard" || return 1
+        cp "$RUN/guard.live" "$old_live" || { rm -f "$old_guard"; return 1; }
     fi
-    cp "$file" "$RUN/guard.new" || return 1
+    cp "$file" "$RUN/guard.new" || { rm -f "$old_guard" "$old_live"; return 1; }
     {
         if [ "$exists" = 1 ]; then echo 'delete table inet campus_dualwan' || return 1; fi
         cat "$RUN/guard.new"
-    } >"$RUN/batch" || return 1
-    if [ -s "$RUN/batch" ]; then nft -f "$RUN/batch" >/dev/null || return 1; fi
-    mv -f "$RUN/guard.new" "$RUN/guard" || return 1
+    } >"$RUN/batch" || {
+        rm -f "$RUN/guard.new" "$RUN/batch" "$old_guard" "$old_live"
+        return 1
+    }
+    if [ -s "$RUN/batch" ]; then
+        nft -f "$RUN/batch" >/dev/null || {
+            rm -f "$RUN/guard.new" "$RUN/batch" "$old_guard" "$old_live"
+            return 1
+        }
+    fi
     if [ -s "$file" ]; then
-        nft -s list table inet campus_dualwan >"$RUN/guard.live.new" &&
-            [ -s "$RUN/guard.live.new" ] && mv -f "$RUN/guard.live.new" "$RUN/guard.live"
-    else rm -f "$RUN/guard.live"; fi
+        if ! nft -s list table inet campus_dualwan >"$RUN/guard.live.new" ||
+           [ ! -s "$RUN/guard.live.new" ]; then
+            rm -f "$RUN/guard.new" "$RUN/guard.live.new" "$RUN/batch"
+            # Reinstall the previously proven table when possible. If this
+            # recovery itself fails, mark the state unknown and remain blocked.
+            if [ "$exists" = 1 ] && [ -s "$old_guard" ] && [ -s "$old_live" ] &&
+               {
+                   printf '%s\n' 'delete table inet campus_dualwan'
+                   cat "$old_guard"
+               } >"$restore" &&
+               nft -f "$restore" >/dev/null &&
+               cp "$old_guard" "$RUN/guard" &&
+               cp "$old_live" "$RUN/guard.live"; then
+                rm -f "$restore" "$old_guard" "$old_live"
+                return 1
+            fi
+            rm -f "$restore" "$old_guard" "$old_live"
+            identity_fault_mark '保护规则快照失败，保护状态未确认，请重新应用'
+            return 1
+        fi
+        mv -f "$RUN/guard.new" "$RUN/guard" || {
+            rm -f "$RUN/guard.new" "$RUN/guard.live.new" "$RUN/batch" "$old_guard" "$old_live"
+            identity_fault_mark '保护规则更新失败，保护状态未确认，请重新应用'
+            return 1
+        }
+        mv -f "$RUN/guard.live.new" "$RUN/guard.live" || {
+            rm -f "$RUN/guard.live.new" "$RUN/batch" "$old_guard" "$old_live"
+            identity_fault_mark '保护规则快照提交失败，保护状态未确认，请重新应用'
+            return 1
+        }
+    else
+        mv -f "$RUN/guard.new" "$RUN/guard" || {
+            rm -f "$RUN/guard.new" "$RUN/batch" "$old_guard" "$old_live"
+            return 1
+        }
+        rm -f "$RUN/guard.live"
+    fi
+    rm -f "$RUN/batch" "$old_guard" "$old_live" "$restore"
 }
 # Keep only the actual directly attached private gateway (typically the F50 UI)
 # reachable through the unselected uplink. Never exempt a whole RFC1918 block.
@@ -715,7 +760,12 @@ status_json() {
     detail=$(cat "$RUN/detail" 2>/dev/null)
     if [ "$enabled" = 1 ]; then
         if [ -e "$RUN/identity_fault" ]; then
-            if [ -e "$RUN/quarantine" ]; then
+            # A marker alone is not proof that the live nft table is still the
+            # owned quarantine. Revalidate both ownership and the quarantine
+            # shape before reporting the LAN as isolated.
+            if [ -e "$RUN/quarantine" ] && guard_owned &&
+               grep -Fq 'cdw_quarantine' "$RUN/guard.live" &&
+               grep -Fq 'policy drop' "$RUN/guard.live"; then
                 v4='接口身份异常，已隔离'; v6=$v4
                 a='接口身份已变化，已隔离，请重新应用'
             else
