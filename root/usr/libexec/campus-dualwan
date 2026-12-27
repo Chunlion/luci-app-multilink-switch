@@ -361,7 +361,8 @@ routing_safe() {
 # nft normalises rule syntax when listing a table. Compare its own stateless
 # output so packet counters can advance but external edits are never deleted.
 guard_owned() {
-    [ -s "$RUN/guard" ] && [ -s "$RUN/guard.live" ] &&
+    regular_artifact "$RUN/guard" && regular_artifact "$RUN/guard.live" &&
+        [ -s "$RUN/guard" ] && [ -s "$RUN/guard.live" ] &&
         nft -s list table inet campus_dualwan 2>/dev/null | cmp -s - "$RUN/guard.live"
 }
 guard_set() {
@@ -828,6 +829,7 @@ quarantine_identity() {
 
 guard_identity_matches() {
     local ld cd4 fd4
+    regular_artifact "$RUN/guard" && regular_artifact "$RUN/guard.live" || return 1
     ld=$(l3 lan); cd4=$(device "$c4"); fd4=$(device "$f4")
     devname "$ld" && devname "$cd4" && devname "$fd4" &&
         grep -Fxq "# active $ld $cd4 $fd4" "$RUN/guard"
@@ -932,6 +934,7 @@ link_status() {
     echo '已获取地址和默认路由'
 }
 status_json() {
+    run_artifacts_safe || return 1
     options
     local v4='未托管' v6='未托管' a detail updated checked='' campus f50 managed=0
     detail=$(cat "$RUN/detail" 2>/dev/null)
@@ -940,7 +943,7 @@ status_json() {
             # A marker alone is not proof that the live nft table is still the
             # owned quarantine. Revalidate both ownership and the quarantine
             # shape before reporting the LAN as isolated.
-            if [ -e "$RUN/quarantine" ] && guard_owned &&
+            if regular_artifact "$RUN/quarantine" && [ -e "$RUN/quarantine" ] && guard_owned &&
                grep -Fq 'cdw_quarantine' "$RUN/guard.live" &&
                grep -Fq 'policy drop' "$RUN/guard.live"; then
                 v4='接口身份异常，已隔离'; v6=$v4
@@ -1015,7 +1018,7 @@ run_service() {
     done
 }
 case "${1-}" in
-    status) status_json;;
+    status) prep && status_json;;
     apply) prep && locked apply_locked apply || exit 1
         safe_remove_all "$RUN/login" "$RUN/auth" "$RUN/auth_time"
         if [ "$(cfg enabled)" = 1 ]; then
