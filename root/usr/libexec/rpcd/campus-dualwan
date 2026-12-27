@@ -129,13 +129,20 @@ function cleanStage() {
 	if (current && !fs.unlink(STAGE+'/'+CFG)) return false;
 	return fs.rmdir(STAGE);
 }
+function lstatOrMissing(path) {
+	let s=fs.lstat(path);
+	if (s) return s;
+	let err=fs.error();
+	return err && match(err,/No such file or directory/) ? null : false;
+}
 function clearRpcLock() {
 	// lstat is intentional: a symlink, regular file, or other non-directory
 	// must never turn LOCK+'/pid' into a path outside the lock root.
-	let root=fs.lstat(LOCK);
-	if (!root) return true;
+	let root=lstatOrMissing(LOCK);
+	if (root===false || root==null) return root===null;
 	if (root.type!='dir') return false;
-	let pid=fs.lstat(LOCK+'/pid');
+	let pid=lstatOrMissing(LOCK+'/pid');
+	if (pid===false) return false;
 	if (pid && (!singleStageFile(pid) || !fs.unlink(LOCK+'/pid'))) return false;
 	return fs.rmdir(LOCK);
 }
