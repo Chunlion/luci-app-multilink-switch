@@ -3,7 +3,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-campus-dualwan
 PKG_VERSION:=0.1.0
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 PKG_LICENSE:=GPL-2.0-only
 
 include $(INCLUDE_DIR)/package.mk
@@ -46,6 +46,33 @@ define Package/luci-app-campus-dualwan/postinst
 	rm -f /tmp/luci-indexcache.*
 	/etc/init.d/rpcd reload 2>/dev/null || true
 }
+exit 0
+endef
+# Stop and restore before package files are removed.  Keep this in prerm rather
+# than postrm: opkg runs prerm before deletion and APK maps it to pre-deinstall.
+# A failed restore aborts both remove and upgrade, preserving the backup/config.
+define Package/luci-app-campus-dualwan/prerm
+#!/bin/sh
+[ -n "$${IPKG_INSTROOT}" ] && exit 0
+case "$${1:-remove}" in
+	remove|upgrade|deinstall|'') ;;
+	*) exit 0 ;;
+esac
+if [ ! -x /etc/init.d/campus-dualwan ]; then
+	[ ! -e /etc/campus-dualwan-state ] && [ ! -L /etc/campus-dualwan-state ] || {
+		echo "campus-dualwan: init script missing; refusing to remove managed state" >&2
+		exit 1
+	}
+	exit 0
+fi
+/etc/init.d/campus-dualwan stop || {
+	echo "campus-dualwan: unable to restore mwan3; package operation aborted" >&2
+	exit 1
+}
+if [ -e /etc/campus-dualwan-state ] || [ -L /etc/campus-dualwan-state ]; then
+	echo "campus-dualwan: restore left managed state; package operation aborted" >&2
+	exit 1
+fi
 exit 0
 endef
 
