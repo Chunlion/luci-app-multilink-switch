@@ -340,11 +340,11 @@ class LifecycleStateIntegrity(test_core.Core):
         self.cli("apply")
         shutil.rmtree(self.t / "state")
         before = self.snapshot_owned_paths()
-        self.cli("stop", False)
+        result = self.cli("stop", False)
         # prerm delegates to this same stop gate; a missing proof must not be
         # reported as a successful restore of the managed configuration.
         self.assert_snapshot_unchanged(before)
-        self.assertNotEqual(self.cli("stop", False).returncode, 0)
+        self.assertNotEqual(result.returncode, 0)
 
 
 
