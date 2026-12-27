@@ -340,6 +340,47 @@ class LifecycleStateIntegrity(test_core.Core):
     def test_stop_rejects_nonregular_running_marker(self):
         self.assert_stop_rejects_artifact_alias("was_running", "directory")
 
+
+    def assert_stop_rejects_next_digest_alias(self, kind):
+        self.cli("apply")
+        artifact = self.t / "state" / "next.sha"
+        artifact.write_bytes((self.t / "state" / "installed.sha").read_bytes())
+        payload = artifact.read_bytes()
+        external = None
+        if kind == "symlink":
+            external = self.t / "external-next-sha-symlink"
+            external.write_bytes(payload)
+            artifact.unlink()
+            artifact.symlink_to(external)
+        elif kind == "hardlink":
+            external = self.t / "external-next-sha-hardlink"
+            external.write_bytes(payload)
+            artifact.unlink()
+            os.link(external, artifact)
+        elif kind == "directory":
+            artifact.unlink()
+            artifact.mkdir()
+            (artifact / "sentinel").write_bytes(b"non-regular next digest\n")
+        else:
+            raise AssertionError("unknown artifact kind: " + kind)
+
+        before = self.snapshot_owned_paths((external,) if external else ())
+        self.cli("stop", False)
+        self.assert_snapshot_unchanged(before)
+        if external is not None:
+            self.assertEqual(external.read_bytes(), payload)
+        if kind == "directory":
+            self.assertTrue(artifact.is_dir())
+
+    def test_stop_rejects_symlinked_next_digest(self):
+        self.assert_stop_rejects_next_digest_alias("symlink")
+
+    def test_stop_rejects_hardlinked_next_digest(self):
+        self.assert_stop_rejects_next_digest_alias("hardlink")
+
+    def test_stop_rejects_nonregular_next_digest(self):
+        self.assert_stop_rejects_next_digest_alias("directory")
+
     def test_stop_propagates_foreign_state_cleanup_failure(self):
         original = self.stock.read_bytes()
         self.cli("apply")
