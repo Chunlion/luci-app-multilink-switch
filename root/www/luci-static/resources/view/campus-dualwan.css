@@ -19,6 +19,26 @@
 .cdw [aria-busy="true"] { cursor: progress; }
 .cdw .cdw-msg:focus { outline:2px solid var(--focus-color, currentColor); outline-offset:2px; }
 .cdw .cdw-toggle:focus-within, .cdw .cdw-field:focus-within { outline:2px solid var(--focus-color, currentColor); outline-offset:2px; }
+
+/* Keep invalid controls and their messages visible without relying on color alone. */
+.cdw .cdw-field input[aria-invalid="true"],
+.cdw .cdw-field select[aria-invalid="true"] {
+	border:2px solid var(--error-color, #b00020);
+	font-weight:600;
+}
+.cdw .cdw-field input[aria-invalid="true"]:focus-visible,
+.cdw .cdw-field select[aria-invalid="true"]:focus-visible {
+	outline:3px solid var(--focus-color, currentColor);
+	outline-offset:2px;
+}
+.cdw .cdw-error {
+	display:block;
+	margin-top:.25rem;
+	border-inline-start:.25rem solid var(--error-color, #b00020);
+	padding-inline-start:.5rem;
+	font-weight:600;
+	overflow-wrap:anywhere;
+}
 @media (max-width: 30rem) {
 	.cdw { max-width:100%; }
 	.cdw .cdw-grid { grid-template-columns:minmax(0,1fr); }
