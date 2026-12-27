@@ -147,11 +147,11 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.commit }}
           fetch-depth: 0
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef833f # v8.0.2 (Node24)
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (Node24)
         with:
           name: campus-dualwan-sdk-24.10.7-${{ needs.prepare.outputs.commit }}
           path: bundle/24.10.7
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef833f # v8.0.2 (Node24)
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (Node24)
         with:
           name: campus-dualwan-sdk-25.12.2-${{ needs.prepare.outputs.commit }}
           path: bundle/25.12.2
@@ -207,7 +207,7 @@ jobs:
       contents: write
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef833f # v8.0.2 (Node24)
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (Node24)
         with:
           name: campus-dualwan-bundle-${{ needs.prepare.outputs.commit }}
           path: release-bundle
