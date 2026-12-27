@@ -13,15 +13,16 @@ The build workflow pins `actions/checkout`, `actions/cache`, and `actions/upload
 浏览器、ubus 和 Linux 网络命名空间测试属于可选验证，需要额外的 rootfs、Chromium/Playwright 或内核工具，未配置时按测试脚本的 skip 规则处理。它们与 SDK 构建、程序模拟一样，不能替代 R3G/F50 真实硬件和校园门户的现场验收；现场清单见下文。
 
 
-## 0.1.0-r3
+## 当前 CI 证据（动态摘要）
 
-本轮故障注入扩展已在 GitHub Actions run 52149071361（提交 4671d4b）上对 24.10.7 与 25.12.2 分别完成：`test_*.py` 各运行 129 项（119 项通过、10 项因可选环境缺失跳过），`review_*.py` 各 3 项通过，SDK 打包与校验均通过。新增模拟覆盖 mwan3 stop/start、nft apply、postcheck 失败回滚，外部 nft 表拒绝，及失败后重试和临时状态清理。未连接真实校园网、F50 或 R3G 硬件。
+每个 GitHub Actions SDK 矩阵 job 都运行 `scripts/ci-test-summary.py`，从当前 checkout 动态发现并执行 `test_*.py` 与 `review_*.py`。它在日志中输出 `UNIT_TEST_SUITE`（按 pattern）、`UNIT_TEST_SUMMARY`（`run`、`passed`、`skipped`、`failures`、`errors`）以及每个 `UNIT_TEST_SKIP` 的 JSON 原因；`passed` 明确扣除了 skip、失败和错误，不会把未配置的可选环境算作通过。shell/JavaScript 脚本则由同一步执行，并输出 `SCRIPT_TEST_SUMMARY` 的实际文件数量。ucode 编译器与 R3G MIPS smoke 另外输出 `OPTIONAL_CAPABILITY` 的 `executed` 或 `skipped` 状态。
 
-默认测试使用本机 shell 和隔离的模拟服务。另有固件用户态、浏览器及 Linux 内核转发测试，未配置对应环境时自动跳过。独立中断恢复测试仍需单独运行。
+这里不固定写测试总数、通过数或某一次 Actions run ID，因为测试集合和可选环境会变化。审阅结果应以目标提交对应的 Actions 日志和上述摘要为准。当前模拟覆盖 mwan3 stop/start、nft apply、postcheck 失败回滚、外部 nft 表拒绝、失败后重试、临时状态清理以及生命周期钩子；未连接真实校园网、F50 或 R3G 硬件。
+
+默认测试使用本机 shell 和隔离的模拟服务。另有固件用户态、浏览器及 Linux 内核转发测试，未配置对应环境时自动跳过；`UNIT_TEST_SKIP` 会保留跳过原因。独立中断恢复测试仍需单独运行。
 
 ```sh
-python3 -m unittest discover -s tests -p 'test_*.py'
-python3 -m unittest discover -s tests -p 'review_*.py'
+python3 scripts/ci-test-summary.py
 ```
 
 可选完整测试需要 Linux、Python 3.12+、bubblewrap、可用的非特权用户及网络命名空间、iproute2、util-linux、curl、Playwright 和 Chromium。将 `OPENWRT_ROOTFS` 指向官方 x86/64 rootfs 解压后的绝对路径。建议分别使用 24.10.7 和 25.12.2。
