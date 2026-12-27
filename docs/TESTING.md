@@ -44,7 +44,7 @@ OPENWRT_ROOTFS=/path/to/rootfs CDW_BROWSER_TESTS=1 CDW_UBUS_TESTS=1 CDW_NETNS_TE
 - 已拥有的 nft 保护表被删除时，`tick` 会在设备身份仍匹配时重建它；postcheck 漂移只会在 status 暴露“规则异常”，不会由 `tick` 静默重写 mwan3。
 - mwan3 停止后遗留的 2061/2062 owned-looking priority rules 会按当前 `routing_safe` 的 fail-closed 逻辑阻止 boot；同样，外部 1350 priority rule 也阻止 boot，且配置与 guard 均保持不变。
 - 直接把 UCI `enabled` 改为 0 再走 init 的 `start_service` 时，入口会提前返回，托管备份和运行状态仍在；显式 `apply/stop` 事务仍是恢复路径。这是已记录的当前 gap，不是期望行为声明。
-- USB device identity 改变时，旧 guard 不会被迁移到新设备；网关路由短暂缺失时 guard 先去掉私有网关例外，路由回来后由 `tick` 刷新已拥有的 guard。
+- 当前模拟中 USB device identity 改变时，`tick` 仍会沿用旧 guard 并继续普通探测，未迁移到新设备也未显式告警；这是已记录的 fail-open gap。网关路由短暂缺失时 guard 先去掉私有网关例外，路由回来后由 `tick` 刷新已拥有的 guard。
 
 这些是当前模拟证据和已知边界，不能解读为 watchdog 已具备故障自愈、硬件可用性或主备切换时延保证。
 
