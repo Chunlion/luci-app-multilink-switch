@@ -864,7 +864,10 @@ status_json() {
         fi
     else
         a='未启用'
-        if [ -d "$STATE" ]; then detail="仍有托管备份，请检查还原状态。$detail"; fi
+        if [ -e "$STATE" ] || [ -L "$STATE" ] ||
+           [ -e "$STATE.new" ] || [ -L "$STATE.new" ]; then
+            detail="仍有托管状态或未完成事务，请检查还原状态。$detail"
+        fi
     fi
     campus=$(link_status "$c4" campus); f50=$(link_status "$f4" f50)
     updated=$(date '+%Y-%m-%d %H:%M:%S')

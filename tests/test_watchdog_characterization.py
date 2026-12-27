@@ -426,5 +426,124 @@ esac
         self.assertNotIn("auth check campus", (self.t / "log").read_text())
 
 
+    def init_start_probed(self):
+        """Run init with a probe so skipped controller calls are observable."""
+        calls = self.t / "init-controller-calls"
+        controller = self.t / "init-controller-proxy"
+        controller.write_text(
+            "#!/bin/sh\n"
+            "printf '%s\\n' \"$*\" >> " + shlex.quote(str(calls)) + "\n"
+            "exec " + shlex.quote(str(self.scr)) + " \"$@\"\n"
+        )
+        controller.chmod(0o755)
+        init = self.t / "init-campus-dualwan-probed"
+        code = INIT.read_text().replace(
+            "/usr/libexec/campus-dualwan", str(controller)
+        ).replace("/etc/campus-dualwan-state", str(self.t / "state"))
+        init.write_text(code)
+        init.chmod(0o755)
+        result = subprocess.run(
+            ["/bin/sh", "-c", f". {shlex.quote(str(init))}; start_service"],
+            env=self.env,
+            text=True,
+            capture_output=True,
+            timeout=5,
+        )
+        return result, calls
+
+    def clear_state_artifact_paths(self):
+        import shutil
+        for path in (self.t / "state", self.t / "state.new"):
+            if path.is_symlink() or path.is_file():
+                path.unlink()
+            elif path.is_dir():
+                shutil.rmtree(path)
+
+    def make_state_artifact(self, kind):
+        self.clear_state_artifact_paths()
+        state = self.t / "state"
+        state_new = self.t / "state.new"
+        if kind == "state-file":
+            state.write_bytes(b"not a state directory\n")
+        elif kind == "state-dangling-symlink":
+            state.symlink_to(self.t / "missing-state-target")
+        elif kind == "state-empty-directory":
+            state.mkdir()
+        elif kind == "state-new-file":
+            state_new.write_bytes(b"unfinished state transaction\n")
+        elif kind == "state-new-partial-directory":
+            state_new.mkdir()
+            (state_new / "original").write_bytes(b"partial\n")
+        elif kind == "state-new-symlink":
+            target = self.t / "state-new-target"
+            target.mkdir()
+            (target / "sentinel").write_bytes(b"external\n")
+            state_new.symlink_to(target)
+        else:
+            raise AssertionError("unknown state artifact " + kind)
+
+    def assert_init_rejects_malformed_state(self, kind):
+        self.make_state_artifact(kind)
+        result, calls = self.init_start_probed()
+        self.assertTrue(
+            calls.is_file(),
+            f"disabled init silently ignored malformed {kind}",
+        )
+        self.assertNotEqual(
+            result.returncode,
+            0,
+            f"malformed {kind} must fail closed: {result.stdout}{result.stderr}",
+        )
+
+    def test_direct_disable_init_noop_requires_no_state_artifact(self):
+        self.change(enabled="0")
+        self.clear_state_artifact_paths()
+        result, calls = self.init_start_probed()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(calls.exists())
+
+    def test_direct_disable_init_rejects_any_malformed_state_artifact(self):
+        self.change(enabled="0")
+        for kind in (
+            "state-file",
+            "state-dangling-symlink",
+            "state-empty-directory",
+            "state-new-file",
+            "state-new-partial-directory",
+            "state-new-symlink",
+        ):
+            with self.subTest(kind=kind):
+                self.assert_init_rejects_malformed_state(kind)
+
+    def assert_disabled_status_warns_for_artifact(self, kind):
+        self.change(enabled="0")
+        self.make_state_artifact(kind)
+        status = self.cli("status").stdout
+        detail = next(
+            (line[len("detail="):] for line in status.splitlines()
+             if line.startswith("detail=")),
+            "",
+        )
+        self.assertTrue(detail, f"status omitted detail for malformed {kind}: {status}")
+        self.assertNotEqual(
+            detail,
+            "未更改线路",
+            f"disabled status hid malformed {kind}: {status}",
+        )
+
+    def test_disabled_status_warns_for_any_state_artifact(self):
+        for kind in (
+            "state-file",
+            "state-dangling-symlink",
+            "state-empty-directory",
+            "state-new-file",
+            "state-new-partial-directory",
+            "state-new-symlink",
+        ):
+            with self.subTest(kind=kind):
+                self.assert_disabled_status_warns_for_artifact(kind)
+                self.clear_state_artifact_paths()
+
+
 if __name__ == "__main__":
     unittest.main()
