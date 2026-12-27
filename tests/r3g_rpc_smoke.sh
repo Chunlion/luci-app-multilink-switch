@@ -4,8 +4,23 @@
 # Uses real MIPS ucode and libuci. Only the apply/status shell command is a stub.
 # The read-only rootfs and disposable UCI config never modify router settings.
 set -euo pipefail
-r=$(realpath "${1:?pass unpacked test rootfs}")
-p=$(realpath "${2:?pass a trusted host static qemu-mipsel}")
+
+# Opt in through arguments locally, or through CI variables. CI always invokes
+# this entry point so an unavailable disposable rootfs is visible as skipped.
+if [[ $# -eq 0 ]]; then
+  if [[ -n ${CDW_R3G_ROOTFS:-} && -n ${CDW_STATIC_QEMU_MIPSEL:-} ]]; then
+    set -- "$CDW_R3G_ROOTFS" "$CDW_STATIC_QEMU_MIPSEL"
+  else
+    echo "R3G MIPS RPC smoke skipped: set CDW_R3G_ROOTFS and CDW_STATIC_QEMU_MIPSEL to run it."
+    exit 0
+  fi
+fi
+if [[ $# -ne 2 ]]; then
+  echo "usage: $0 ROOTFS STATIC_QEMU_MIPSEL" >&2
+  exit 2
+fi
+r=$(realpath "$1")
+p=$(realpath "$2")
 [ -x "$r/usr/bin/ucode" ] && [ -x "$p" ] && [ -x "$r/usr/libexec/rpcd/campus-dualwan" ]
 w=$(mktemp -d)
 trap 'rm -rf -- "$w"' EXIT
