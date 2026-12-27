@@ -307,7 +307,9 @@ return view.extend({
 				if (isTimeout(error))
 					notify('认证请求超时，结果未知。请刷新状态，不要立即重复认证。', true);
 				else notify('未收到认证请求的结果，请先核对状态。', true);
-			} finally { loginButton.textContent = '立即检查并认证'; busy = false; sync(); }
+			} finally {
+				loginButton.textContent = '立即检查并认证'; busy = false; sync(); refreshWhenVisible();
+			}
 		});
 		form.addEventListener('submit', async e => {
 			e.preventDefault(); if (busy || ro || save.disabled) return;
@@ -328,7 +330,7 @@ return view.extend({
 					notify('保存并应用请求超时，结果未知。请刷新状态，确认设置是否已应用后再试。', true);
 				else notify('未收到路由器确认；请刷新页面，核对已保存的设置后再试。', true);
 			}
-			finally { busy = false; sync(); }
+			finally { busy = false; sync(); refreshWhenVisible(); }
 		});
 		sync();
 		poll.add(refresh, 10);
