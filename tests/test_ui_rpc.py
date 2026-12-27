@@ -25,7 +25,7 @@ BASE = dict(enabled=True, auto_login=True, mode4='campus_first', mode6='disabled
             campus_weight=1, f50_weight=1, interval=30, portal_ip='172.18.3.3', username='student')
 BACKEND = """#!/bin/sh
 case "$1" in
-status) echo '{"v4":"campus","v6":"blocked","auth":"未检测","detail":"fixture","updated":"now","password":"do-not-return"}';;
+status) [ ! -e /tmp/status-fail ] || exit 7; echo '{"v4":"campus","v6":"blocked","auth":"未检测","detail":"fixture","updated":"now","password":"do-not-return"}';;
 apply) [ ! -e /tmp/delay ] || sleep 1; [ ! -e /tmp/fail ];;
 login) echo queued >/tmp/queued;;
 *) exit 2;;
@@ -41,7 +41,14 @@ class ViewContract(unittest.TestCase):
         self.assertEqual(rule['write'], {'ubus':{'campus-dualwan':['get','apply','login']}})
         menu = json.loads((PROJ/'root/usr/share/luci/menu.d/luci-app-campus-dualwan.json').read_text())
         self.assertIn('admin/network/campus-dualwan', menu)
-        self.assertNotIn('innerHTML', VIEW.read_text())
+        view = VIEW.read_text()
+        self.assertIn('getConfig().catch(() => null)', view)
+        self.assertIn('controls.enabled.checked', view)
+        self.assertIn("root.setAttribute('aria-busy'", view)
+        self.assertIn("id:'cdw-message'", view)
+        self.assertNotIn('innerHTML', view)
+        css = (VIEW.with_suffix('.css')).read_text()
+        self.assertIn('var(--primary-color', css)
 
 
 @unittest.skipUnless(ROOTFS and shutil.which('bwrap'), 'set OPENWRT_ROOTFS to enable isolated rpcd tests')
@@ -70,6 +77,11 @@ class NativeRpc(unittest.TestCase):
         return self.call('apply',dict(config=dict(BASE,**kw),password_action=action,password=pw))
     def test_auth_roundtrip_redaction(self):
         self.assertEqual(sorted(self.call('list')), ['apply','get','login','status'])
+        (self.t/'runtime'/'status-fail').touch()
+        status = self.call('status')
+        self.assertFalse(status['ok'])
+        self.assertIn('error', status)
+        (self.t/'runtime'/'status-fail').unlink()
         self.assertEqual(self.call('get')['interfaces'], ['campus','campus6','wwan','wwan6'])
         pw="qw'\\ #$ 测试"
         self.assertTrue(self.apply('set',pw)['ok'])
