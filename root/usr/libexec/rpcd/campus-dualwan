@@ -104,12 +104,30 @@ function writePrivate(path,data) {
 	let n=f.write(data), done=f.close();
 	return n===length(data) && done && fs.chmod(path,0600);
 }
+function singleStageFile(s) {
+	let links=s ? (s.nlink ?? s.links) : 0;
+	return !!s && s.type=='file' && links===1;
+}
 function cleanStage() {
-	fs.unlink(STAGE+'/delta/'+CFG);
-	fs.rmdir(STAGE+'/delta');
-	fs.unlink(STAGE+'/previous');
-	fs.unlink(STAGE+'/'+CFG);
-	fs.rmdir(STAGE);
+	let root=fs.lstat(STAGE);
+	if (!root) return true;
+	if (root.type!='dir') return false;
+	let delta=fs.lstat(STAGE+'/delta');
+	if (delta && delta.type!='dir') return false;
+	let deltaCfg=fs.lstat(STAGE+'/delta/'+CFG);
+	if (deltaCfg && deltaCfg.type!='file') return false;
+	if (deltaCfg && !singleStageFile(deltaCfg)) return false;
+	let previous=fs.lstat(STAGE+'/previous');
+	if (previous && previous.type!='file') return false;
+	if (previous && !singleStageFile(previous)) return false;
+	let current=fs.lstat(STAGE+'/'+CFG);
+	if (current && current.type!='file') return false;
+	if (current && !singleStageFile(current)) return false;
+	if (deltaCfg && !fs.unlink(STAGE+'/delta/'+CFG)) return false;
+	if (delta && !fs.rmdir(STAGE+'/delta')) return false;
+	if (previous && !fs.unlink(STAGE+'/previous')) return false;
+	if (current && !fs.unlink(STAGE+'/'+CFG)) return false;
+	return fs.rmdir(STAGE);
 }
 function optionValue(v) {
 	return type(v)=='bool'?(v?'1':'0'):sprintf('%s',v);
@@ -119,7 +137,7 @@ function changed(o,v,action,pw) {
 	return action!='keep' && (o.password ?? '')!==pw;
 }
 function stage(old,v,action,pw) {
-	cleanStage();
+	if (!cleanStage()) return false;
 	if (!fs.mkdir(STAGE,0700) || !fs.mkdir(STAGE+'/delta',0700) || !writePrivate(STAGE+'/'+CFG,old)) return false;
 	let u=cursor(STAGE,STAGE+'/delta');
 	if (!u.get(CFG,'main')) return false;
