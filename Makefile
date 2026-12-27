@@ -42,7 +42,7 @@ endef
 # Refresh only the LuCI menu and rpcd plugin registry on a live installation.
 define Package/luci-app-campus-dualwan/postinst
 #!/bin/sh
-[ -n "${IPKG_INSTROOT}" ] || {
+[ -n "$${IPKG_INSTROOT}" ] || {
 	rm -f /tmp/luci-indexcache.*
 	/etc/init.d/rpcd reload 2>/dev/null || true
 }
@@ -53,8 +53,8 @@ endef
 # A failed restore aborts both remove and upgrade, preserving the backup/config.
 define Package/luci-app-campus-dualwan/prerm
 #!/bin/sh
-[ -n "${IPKG_INSTROOT}" ] && exit 0
-case "${1:-remove}" in
+[ -n "$${IPKG_INSTROOT}" ] && exit 0
+case "$${1:-remove}" in
 	remove|upgrade|deinstall|'') ;;
 	*) exit 0 ;;
 esac
