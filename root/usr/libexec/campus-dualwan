@@ -481,7 +481,8 @@ uses_campus() { wants "$m4" campus || wants "$m6" campus; }
 ready() {
     [ "$enabled" = 1 ] && committed campus_dualwan && committed network &&
         committed mwan3 && owns_config && "$MW" running >/dev/null 2>&1 &&
-        render | cmp -s - "$ETC/config/mwan3"
+        render | cmp -s - "$ETC/config/mwan3" &&
+        postcheck
 }
 same_generation() {
     [ ! -f "$RUN/recheck" ] && [ "$1" = "$(sha "$ETC/config/campus_dualwan")" ] && ready
@@ -534,7 +535,10 @@ tick() (
     flock -x -n 7 && flock -s -n 8 || return 0
     options
     rm -f "$RUN/recheck"
-    if ! ready || ! locked refresh_guard; then
+    # Refresh the owned forwarding guard before evaluating the authentication
+    # gate. A postcheck failure must block probes/logins without skipping guard
+    # maintenance for an otherwise healthy generation.
+    if ! locked refresh_guard || ! ready; then
         rm -f "$RUN/login" "$RUN/auth_time"
         authstate '配置、接口或保护规则有变，请检查后重新应用'
         return 0

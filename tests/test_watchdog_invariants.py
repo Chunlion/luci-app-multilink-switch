@@ -1,10 +1,8 @@
-"""Safety contracts for watchdog gaps, kept as honest expected failures.
+"""Safety contracts for watchdog gaps and the promoted postcheck gate.
 
-These tests are deliberately *not* runtime fixes.  Each expectedFailure captures
-one missing invariant identified by the characterization suite.  Once a runtime
-change satisfies a contract, unittest reports an unexpected success and the
-repository CI summary fails, forcing the contract to be reviewed and promoted
-to a normal passing invariant.  The foreign-rule test is already a passing
+The postcheck contract is a normal passing invariant after the runtime gate was
+added. The remaining expectedFailure cases capture unresolved gaps identified by
+the characterization suite. The foreign-rule test is already a passing
 invariant and must stay that way.
 """
 from __future__ import annotations
@@ -21,7 +19,6 @@ INIT = test_core.ROOT / "root/etc/init.d/campus-dualwan"
 
 
 class WatchdogInvariantContracts(WatchdogCharacterization):
-    @unittest.expectedFailure
     def test_postcheck_drift_must_gate_authentication(self):
         """A failed postcheck must prevent both probe and credential submission."""
         self.change(auto_login="1")

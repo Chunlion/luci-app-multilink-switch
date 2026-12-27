@@ -87,16 +87,16 @@ class WatchdogCharacterization(test_core.Core):
 
         self.run_steady_monitor_once()
 
-        # The probe path does not run postcheck or re-render mwan3. Status
-        # exposes the drift while the managed config remains byte-for-byte.
+        # postcheck reports the drift without rewriting the managed mwan3
+        # config. The runtime gate handles authentication separately below.
         self.assertTrue((self.t / "postfail").exists())
         self.assertEqual(self.stock.read_bytes(), before)
         self.assertIn("规则异常", self.cli("status").stdout)
 
-    def test_postcheck_drift_does_not_gate_steady_auth_currently(self):
-        # ready() intentionally models the current monitor gate: it checks
-        # ownership/rendering but not postcheck. Keep this characterization
-        # explicit so a future safety gate cannot regress unnoticed.
+    def test_postcheck_drift_gates_steady_auth(self):
+        # A postcheck failure is a runtime health failure. The monitor still
+        # reports the drift, but must not probe or submit credentials until
+        # the user reapplies the managed configuration.
         self.change(auto_login="1")
         self.cli("apply")
         (self.t / "postfail").touch()
@@ -106,9 +106,13 @@ class WatchdogCharacterization(test_core.Core):
         self.run_steady_monitor_once()
 
         log = (self.t / "log").read_text()
-        self.assertIn("auth check campus", log)
-        self.assertIn("auth login campus", log)
+        self.assertNotIn("auth check campus", log)
+        self.assertNotIn("auth login campus", log)
         self.assertIn("规则异常", self.cli("status").stdout)
+        self.assertEqual(
+            (self.t / "run/auth").read_text(),
+            "配置、接口或保护规则有变，请检查后重新应用\n",
+        )
 
     def test_boot_rejects_stale_owned_rules_after_mwan_stop(self):
         self.cli("apply")
