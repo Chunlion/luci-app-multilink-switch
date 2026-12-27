@@ -5,6 +5,7 @@ The rootfs test runs offline, in its own namespace, with a stub route backend.
 """
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import signal
@@ -34,6 +35,29 @@ esac
 
 
 class ViewContract(unittest.TestCase):
+    def test_translation_fallback_contract(self):
+        view = VIEW.read_text()
+        helper = re.search(
+            r"function t\(message\) \{ return typeof _ === 'function' \? _\(message\) : message; \}",
+            view,
+        )
+        self.assertIsNotNone(helper)
+        self.assertIn("t('设置读取超时，请刷新重试。')", view)
+        self.assertIn("t('状态读取失败，不代表线路断网。')", view)
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node unavailable for executable translation contract')
+        script = """'use strict';
+%s
+delete global._;
+if (t('timeout copy') !== 'timeout copy') process.exit(1);
+global._ = value => 'translated:' + value;
+if (t('status copy') !== 'translated:status copy') process.exit(2);
+global._ = null;
+if (t('unknown') !== 'unknown') process.exit(3);
+""" % helper.group(0)
+        subprocess.run([node, '-e', script], check=True)
+
     def test_scoped_acl_and_menu(self):
         acl = json.loads((PROJ/'root/usr/share/rpcd/acl.d/luci-app-campus-dualwan.json').read_text())
         rule = acl['luci-app-campus-dualwan']

@@ -22,6 +22,8 @@ function withTimeout(promise, timeoutMs) {
 	return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 function isTimeout(error) { return !!error && error.code === 'timeout'; }
+// LuCI normally supplies _, but keep standalone/browser fixtures and older themes safe.
+function t(message) { return typeof _ === 'function' ? _(message) : message; }
 
 const modes = [
 	['campus', '只走校园网'], ['f50', '只走 F50'],
@@ -73,7 +75,7 @@ return view.extend({
 		const loaded = data[0];
 		const ro = L.hasViewPermission() !== true;
 		if (!ro && (!loaded || !loaded.config || !Array.isArray(loaded.interfaces)))
-			return el('p', {class:'alert-message error'}, loaded && loaded.__timedOut ? '设置读取超时，请刷新重试。' : (loaded && loaded.message) || '未能读取双线路设置。请确认插件和 rpcd 已加载。');
+			return el('p', {class:'alert-message error'}, loaded && loaded.__timedOut ? t('设置读取超时，请刷新重试。') : (loaded && loaded.message) || '未能读取双线路设置。请确认插件和 rpcd 已加载。');
 		const c = ro ? {} : loaded.config, names = ro ? [] : loaded.interfaces.filter(s => typeof s === 'string');
 		const controls = {}, states = {};
 		let busy = false, actionInFlight = false, dirty = false, revision = 0, savedRevision = loaded && loaded.revision;
@@ -90,10 +92,10 @@ return view.extend({
 		const grid = el('div', {class:'cdw-grid'}), links = el('div', {class:'cdw-grid'});
 		for (const [k,label] of [['v4','IPv4 已安装策略'],['v6','IPv6 已安装策略'],['auth','校园网认证'],
 			['campus','校园网 IPv4 健康'],['f50','F50 IPv4 健康']]) {
-			states[k] = el('strong', {}, '待查询');
+			states[k] = el('strong', {}, t('待查询'));
 			(k === 'campus' || k === 'f50' ? links : grid).appendChild(el('div', {class:'cdw-stat'}, el('small', {}, label), states[k]));
 		}
-		const refreshButton = el('button',{class:'cbi-button cbi-button-neutral',type:'button'},'刷新状态');
+		const refreshButton = el('button',{class:'cbi-button cbi-button-neutral',type:'button'},t('刷新状态'));
 		let lastStatusText = '';
 		function announceStatus(message) {
 			if (message !== lastStatusText) {
@@ -106,14 +108,14 @@ return view.extend({
 			statusLine.setAttribute('role', 'status');
 			statusLine.setAttribute('aria-live', 'polite');
 			if (failed) {
-				announceStatus(s && s.error ? '状态读取失败：' + s.error + '（不代表线路断网）' : '状态读取失败，不代表线路断网。');
+				announceStatus(s && s.error ? t('状态读取失败：') + s.error + t('（不代表线路断网）') : t('状态读取失败，不代表线路断网。'));
 				statusMeta.textContent = '';
-				Object.values(states).forEach(n => { n.textContent = '未知'; });
+				Object.values(states).forEach(n => { n.textContent = t('未知'); });
 				return;
 			}
-			Object.keys(states).forEach(k => { states[k].textContent = typeof s[k] === 'string' && s[k] || '未知'; });
-			announceStatus(typeof s.detail === 'string' && s.detail || '已读取状态；实际单连接出口请以线路诊断为准。');
-			statusMeta.textContent = [s.checked && ' · 校园网检测 ' + s.checked,s.updated && ' · 状态刷新 ' + s.updated]
+			Object.keys(states).forEach(k => { states[k].textContent = typeof s[k] === 'string' && s[k] || t('未知'); });
+			announceStatus(typeof s.detail === 'string' && s.detail || t('已读取状态；实际单连接出口请以线路诊断为准。'));
+			statusMeta.textContent = [s.checked && t(' · 校园网检测 ') + s.checked,s.updated && t(' · 状态刷新 ') + s.updated]
 				.filter(v => typeof v === 'string' && v).join('');
 		}
 		let refreshPending = false, pendingRefresh = null, needsRefresh = false;
