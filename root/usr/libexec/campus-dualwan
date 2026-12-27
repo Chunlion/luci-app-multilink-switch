@@ -102,7 +102,7 @@ run_artifacts_safe() {
     set +f
     for path in "$RUN"/* "$RUN"/.[!.]* "$RUN"/..?*; do
         [ -e "$path" ] || [ -L "$path" ] || continue
-        entry=\${path##*/}
+        entry=${path##*/}
         case "$entry" in
             controller.lock|probe.lock|detail.tmp|detail|guard.rollback|guard.live.rollback|guard.restore|guard.new|guard.live.new|guard|guard.live|batch|old.guard|before|candidate|transition|active.guard|empty|renew.guard|quarantine.guard.new|quarantine.batch|identity_fault.tmp|identity_fault|quarantine.tmp|quarantine|auth.tmp|auth|auth_time|backoff|retry|login|recheck) ;;
             *) return 1;;
