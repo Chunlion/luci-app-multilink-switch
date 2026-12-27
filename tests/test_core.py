@@ -2,6 +2,7 @@
 import os
 import pathlib
 import shlex
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -26,29 +27,34 @@ uci)
    network.campus.metric) echo 10;; network.f50.metric) readv same && exit; echo 20;;
    network.campus.device|network.c6.device) echo wan;; network.f50.device|network.f6.device) echo eth1;;
    firewall.zlan.network|firewall.zlan.name|firewall.fw.src) echo lan;;
+   firewall.@defaults*) readv offload;; firewall.fw.enabled) readv forwarding;; firewall.fw.family) readv family;;
    firewall.zwan.network) echo 'campus f50 c6 f6';; firewall.zwan.masq) echo 1;;
    firewall.zwan.masq6) readv masq6;; firewall.zwan.name|firewall.fw.dest) echo wan;;
    mwan3.*.family|mwan3.*.enabled) sec=${k#mwan3.}; key=${sec#*.}; sec=${sec%%.*}
       awk -v sec="$sec" -v key="$key" '/^config /{ok=$3=="\047"sec"\047"} ok && $1=="option" && $2==key {gsub(/\047/,"",$3);print $3}' "$T/etc/config/mwan3";;
    *) exit 1;; esac;;
  show) if [ "$2" = firewall ]; then printf '%s\n' 'firewall.zlan=zone' 'firewall.zwan=zone' 'firewall.fw=forwarding'; else sed -n "s/^config interface '\([^']*\)'/mwan3.\1=interface/p" "$T/etc/config/mwan3"; fi;;
- changes) readv pending_uci;;
+ changes) readv "pending_$2"; exit 0;;
  esac;;
 ubus) case "$2" in
  network.interface.lan) echo br-lan;;
  network.interface.campus|network.interface.c6) echo wan;;
  network.interface.f50|network.interface.f6) echo eth1;;
+ network.device) readv carrier;;
  esac;;
 jsonfilter) case "$2" in '@.up') read x; if [ -f "$T/down-$x" ]; then echo false; else echo true; fi;;
- '@.l3_device') cat;; *ipv6-prefix-assignment*) read x; [ -f "$T/no-lan-pd" ] || echo 2001:db8:1::; readv foreign_pd;;
+ '@.l3_device'|'@.carrier') cat;;
+ *ipv4-address*) read x; [ -f "$T/no-ip-$x" ] || echo 192.0.2.3;;
+ *ipv6-prefix-assignment*) read x; [ -f "$T/no-lan-pd" ] || echo 2001:db8:1::; readv foreign_pd;;
  *assigned.lan.address*) read x; [ -f "$T/pd-$x" ] && echo 2001:db8:1::;; esac;;
 ip)
  case "$*" in
+ '-4 -o addr show scope global') readv addresses; exit 0;;
  *'rule list') if [ -f "$T/running" ]; then
  case "$1" in -N) echo '2061: from all fwmark 0x3d00/0x3f00 6'; echo '2062: from all fwmark 0x3e00/0x3f00 7';; *) echo '2062: from all fwmark 0x3e00/0x3f00 unreachable';; esac; fi
  readv foreign_rules; exit 0;;
  *'route show table all') readv foreign_tables; exit 0;;
- '-4 route show table main default dev eth1') echo 'default via 192.168.0.1 dev eth1 metric 20';;
+ '-4 route show table main default dev eth1') [ ! -f "$T/no-route" ] || exit 0; echo 'default via 192.168.0.1 dev eth1 metric 20';;
  '-4 route get 192.168.0.1 oif eth1') echo '192.168.0.1 dev eth1 src 192.168.0.2';;
  *'route show table main default dev '*) [ -f "$T/down-${*##* }" ] || echo "default via fe80::1 dev ${*##* }";;
  *'addr show dev br-lan scope global') echo 'inet6 fd00:1::1/64';;
@@ -56,6 +62,7 @@ ip)
 nft)
  case "$*" in
  'list table inet fw4') exit 0;;
+ '-s list table inet campus_dualwan') sed '/^delete table/d' "$T/nft";;
  'list table inet campus_dualwan'|'list chain inet campus_dualwan cdw_forward') [ -s "$T/nft" ];;
  '-f '*) if grep -q '^table inet campus_dualwan' "$2"; then cp "$2" "$T/nft"; else : > "$T/nft"; fi;;
  esac;;
@@ -68,10 +75,17 @@ iptables|ip6tables)
  if [ "$fam" = 6 ] && grep -q "use_policy 'unreachable'" "$T/etc/config/mwan3"; then policy='MARK --set-xmark 0x3e00/0x3f00'; else policy=mwan3_policy_cdw$fam; fi
  printf '%s\n' "-A mwan3_rules -i br-lan -m mark --mark 0x0/0x3f00 -j $policy";;
  *'-C PREROUTING -j mwan3_hook') [ -f "$T/running" ];;
- *'-S mwan3_policy_cdw'*) echo '-A test -m comment --comment "campus 1 1" -j MARK';;
+ *'-S mwan3_policy_cdw'*) readv weights && exit; echo '-A test -m comment --comment "campus 1 1" -j MARK';;
  esac;;
-mwaninit) case "$1" in running) [ -f "$T/running" ];; start) touch "$T/running";; stop) rm -f "$T/running";; esac;;
-owninit) exit 0;;
+mwaninit) case "$1" in running) [ -f "$T/running" ];; start) touch "$T/running";; stop) rm -f "$T/running"; [ ! -f "$T/edit" ] || cp "$T/edit" "$T/etc/config/mwan3";; esac;;
+owninit) case "$1" in
+ enabled) [ -f "$T/autostart" ];;
+ enable) [ ! -f "$T/fail-enable" ] && touch "$T/autostart";;
+ disable) rm -f "$T/autostart";;
+ running) [ -f "$T/service" ];;
+ start) [ ! -f "$T/fail-start" ] && touch "$T/service";;
+ stop) rm -f "$T/service";;
+ esac;;
 auth) case "$1" in check) exit "$(readv check_rc || echo 11)";; login) exit "$(readv login_rc || echo 12)";; esac;;
 esac
 '''
@@ -104,8 +118,19 @@ class Core(unittest.TestCase):
         s=self.c.read_text()
         for k,v in changes.items(): s=re.sub(r"(option "+k+r" )'[^']*'",r"\g<1>'"+v+"'",s)
         self.c.write_text(s)
+    def command(self, arg):
+        # Exercise the actual firmware ash, awk, cmp and BusyBox flock when
+        # available. All network and service commands still use the stubs.
+        rootfs = os.environ.get('OPENWRT_ROOTFS')
+        if rootfs and shutil.which('bwrap'):
+            return ['bwrap', '--unshare-user', '--uid', '0', '--gid', '0',
+                    '--ro-bind', rootfs, '/', '--proc', '/proc', '--dev', '/dev',
+                    '--tmpfs', '/tmp', '--bind', self.t, self.t, '--setenv', 'PATH',
+                    f'{self.bin}:/usr/sbin:/usr/bin:/sbin:/bin', self.scr, arg]
+        return [self.scr, arg]
+
     def cli(self,arg,ok=True):
-        p=subprocess.run([self.scr,arg],env=self.env,text=True,capture_output=True,timeout=10)
+        p=subprocess.run(self.command(arg),env=self.env,text=True,capture_output=True,timeout=10)
         if ok:self.assertEqual(p.returncode,0,p.stderr)
         else:self.assertNotEqual(p.returncode,0,p.stdout)
         return p
@@ -187,9 +212,187 @@ class Core(unittest.TestCase):
         self.change(mode4='f50_first'); self.cli('apply'); s=self.stock.read_text()
         self.assertRegex(s,r"(?s)member 'c4_campus'.*?metric '2'.*?member 'c4_f50'.*?metric '1'")
     def test_idempotent_no_mwan_restart(self):
-        self.cli('apply'); (self.t/'log').write_text(''); self.cli('apply'); self.assertNotIn('mwaninit stop',(self.t/'log').read_text())
+        self.cli('apply'); (self.t/'log').write_text(''); self.cli('apply')
+        log=(self.t/'log').read_text()
+        self.assertNotIn('mwaninit stop',log)
+        self.assertNotIn('nft -f',log)
     def test_no_secrets_in_mwan_or_status_files(self):
         self.change(username='FAKE_ACCOUNT',password='FAKE_SECRET'); self.cli('apply'); self.cli('tick')
         for f in [self.t/'log',self.stock,*[f for f in (self.t/'run').iterdir() if f.is_file()]]:
             self.assertNotIn('FAKE_SECRET',f.read_text())
+    def test_reapply_preserves_backoff_and_explains_unconfirmed_post(self):
+        self.cli('apply')
+        (self.t/'check_rc').write_text('10')
+        (self.t/'login_rc').write_text('14')
+        self.cli('tick')
+        self.assertIn('已提交认证', self.cli('status').stdout)
+        self.cli('apply')
+        self.cli('tick')
+        self.assertEqual((self.t/'log').read_text().count('auth login campus'),1)
+        self.assertIn('等待重试', self.cli('status').stdout)
+
+    def test_stale_probe_cannot_publish_after_new_apply(self):
+        self.cli('apply')
+        (self.t/'mwrun/iface_state/campus').write_text('offline')
+        auth=self.bin/'auth'
+        auth.unlink()
+        auth.write_text('#!/bin/sh\n: >"$T/run/recheck"\nexit 0\n')
+        auth.chmod(0o755)
+        self.cli('tick')
+        self.assertFalse((self.t/'hooks').exists())
+        self.assertNotIn('HTTPS',self.cli('status').stdout)
+
+    def test_controller_start_failure_rolls_back_takeover(self):
+        original = self.stock.read_bytes()
+        for failure in ('fail-enable', 'fail-start'):
+            with self.subTest(failure=failure):
+                (self.t/failure).touch()
+                self.cli('apply', False)
+                self.assertEqual(self.stock.read_bytes(), original)
+                for name in ('running', 'service', 'autostart', 'state'):
+                    self.assertFalse((self.t/name).exists(), name)
+                self.assertFalse((self.t/'nft').read_text())
+                (self.t/failure).unlink()
+
+    def test_disable_stops_monitor_and_clears_old_auth(self):
+        self.cli('apply')
+        (self.t/'check_rc').write_text('0')
+        self.cli('tick')
+        self.assertIn('HTTPS', self.cli('status').stdout)
+        self.change(enabled='0')
+        self.cli('apply')
+        self.assertFalse((self.t/'service').exists())
+        self.assertNotIn('HTTPS', self.cli('status').stdout)
+        self.cli('apply')
+
+    def test_saved_policy_requests_fresh_probe_without_forcing_login(self):
+        self.change(interval='3600', mode4='f50', auto_login='0')
+        self.cli('apply')
+        self.cli('tick')
+        self.change(mode4='campus')
+        self.cli('apply')
+        self.assertTrue((self.t/'run/recheck').exists())
+        (self.t/'check_rc').write_text('10')
+        self.cli('tick')
+        self.assertFalse((self.t/'run/recheck').exists())
+        self.assertNotIn('auth login', (self.t/'log').read_text())
+
+    def test_no_login_while_monitor_stopped_or_config_has_deltas(self):
+        self.cli('apply')
+        (self.t/'service').unlink()
+        self.cli('login', False)
+        self.cli('apply')
+        (self.t/'pending_campus_dualwan').write_text('uncommitted')
+        self.cli('login', False)
+        self.cli('tick')
+        self.assertNotIn('auth check', (self.t/'log').read_text())
+
+    def test_overlapping_live_lan_and_wan_prefixes(self):
+        addresses = self.t/'addresses'
+        addresses.write_text('1: br-lan inet 192.168.6.1/24 scope global\n'
+                             '2: eth1@usb inet 192.168.0.2/16 scope global\n')
+        self.cli('apply',False)
+        self.assertFalse((self.t/'state').exists())
+        addresses.write_text(addresses.read_text().replace('/16','/24'))
+        self.cli('apply')
+
+    def test_keep_foreign_nft_edits_and_mwan_state(self):
+        self.cli('apply')
+        live = self.t/'nft'
+        live.write_text(live.read_text()+'# external edit\n')
+        before = live.read_bytes(), self.stock.read_bytes()
+        self.cli('tick')
+        self.assertIn('规则异常', self.cli('status').stdout)
+        self.cli('apply', False)
+        self.cli('stop', False)
+        self.assertEqual((live.read_bytes(), self.stock.read_bytes()),before)
+
+    def test_gateway_refresh_after_usb_hotplug_and_missing_table(self):
+        self.change(mode4='campus')
+        (self.t/'no-route').touch()
+        self.cli('apply')
+        self.assertNotIn('ip daddr', (self.t/'nft').read_text())
+        (self.t/'no-route').unlink()
+        self.cli('tick')
+        self.assertIn('ip daddr != 192.168.0.1', (self.t/'nft').read_text())
+        (self.t/'nft').unlink()
+        self.cli('tick')
+        self.assertIn('ip daddr != 192.168.0.1', (self.t/'nft').read_text())
+        (self.t/'no-route').touch()
+        self.cli('tick')
+        self.assertNotIn('ip daddr', (self.t/'nft').read_text())
+
+    def test_ipv4_forwarding_does_not_authorise_ipv6(self):
+        (self.t/'family').write_text('ipv4')
+        (self.t/'pd-wan').touch()
+        self.change(mode6='campus')
+        self.cli('apply',False)
+        self.change(mode6='disabled')
+        self.cli('apply')
+
+    def test_dormant_weight_change_does_not_restart_priority_mode(self):
+        self.cli('apply')
+        (self.t/'log').write_text('')
+        self.change(campus_weight='50',f50_weight='25')
+        self.cli('apply')
+        self.assertNotIn('mwaninit stop',(self.t/'log').read_text())
+
+    def test_external_change_during_stop_preserved(self):
+        (self.t/'running').touch()
+        (self.t/'edit').write_text('external change')
+        self.cli('apply', False)
+        self.assertEqual(self.stock.read_text(), 'external change')
+        self.assertTrue((self.t/'state/original').exists())
+
+    def test_restore_refuses_symlink_or_uncommitted_mwan(self):
+        self.cli('apply')
+        (self.t/'pending_mwan3').write_text('uncommitted')
+        self.cli('stop', False)
+        (self.t/'pending_mwan3').unlink()
+        real = self.stock.rename(self.t/'moved')
+        self.stock.symlink_to(real)
+        self.cli('stop', False)
+        self.assertTrue(self.stock.is_symlink())
+
+    def test_reapply_refuses_new_conflicts(self):
+        self.cli('apply')
+        guard = (self.t/'nft').read_bytes()
+        (self.t/'foreign_rules').write_text('1350: from all lookup 90\n')
+        self.cli('apply', False)
+        self.assertEqual(guard, (self.t/'nft').read_bytes())
+
+    def test_network_checks_before_takeover(self):
+        for name, value in [('pending_network','edit'), ('pending_firewall','edit'),
+                            ('offload','true'), ('forwarding','off')]:
+            with self.subTest(name=name):
+                (self.t/name).write_text(value)
+                self.cli('apply', False)
+                (self.t/name).unlink()
+        self.assertFalse((self.t/'state').exists())
+
+    def test_status_distinguishes_device_address_route_tracking_and_weight(self):
+        self.change(mode4='balance')
+        self.cli('apply')
+        (self.t/'down-eth1').touch()
+        (self.t/'carrier').write_text('false')
+        self.assertIn('未连接', self.cli('status').stdout)
+        (self.t/'down-eth1').unlink()
+        (self.t/'no-ip-eth1').touch()
+        self.assertIn('未获取 IPv4', self.cli('status').stdout)
+        (self.t/'no-ip-eth1').unlink()
+        (self.t/'no-route').touch()
+        self.assertIn('缺少默认路由', self.cli('status').stdout)
+        (self.t/'no-route').unlink()
+        (self.t/'mwrun/iface_state/f50').write_text('offline')
+        (self.t/'weights').write_text('--comment "campus 3 3"\n--comment "f50 2 5"\n')
+        status = self.cli('status').stdout
+        self.assertIn('外网检测未通过', status)
+        self.assertIn('校园网 60% / F50 40%', status)
+
+    def test_ipv6_only_checks_selected_names(self):
+        (self.t/'pd-wan').touch()
+        self.change(mode6='campus', f50_v6='c6')
+        self.cli('apply')
+        self.assertEqual(self.stock.read_text().count("config interface 'c6'"), 1)
+
 if __name__ == '__main__': unittest.main()

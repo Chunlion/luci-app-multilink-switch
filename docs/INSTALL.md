@@ -14,7 +14,7 @@ command -v apk || command -v opkg
 **24.10 / IPK**
 
 ```sh
-sha256sum -c SHA256SUMS && opkg install ./luci-app-campus-dualwan_0.1.0-r1_all.ipk
+sha256sum -c SHA256SUMS && opkg install ./luci-app-campus-dualwan_0.1.0-r2_all.ipk
 ```
 
 **25.12 / APK**
@@ -27,8 +27,8 @@ sha256sum -c SHA256SUMS && opkg install ./luci-app-campus-dualwan_0.1.0-r1_all.i
   trap 'rm -rf "$k"' EXIT
   cp /etc/apk/keys/* "$k/"
   cp keys/campus-dualwan-build.pem "$k/"
-  apk --keys-dir "$k" verify ./luci-app-campus-dualwan-0.1.0-r1.apk
-  apk --keys-dir "$k" add ./luci-app-campus-dualwan-0.1.0-r1.apk
+  apk --keys-dir "$k" verify ./luci-app-campus-dualwan-0.1.0-r2.apk
+  apk --keys-dir "$k" add ./luci-app-campus-dualwan-0.1.0-r2.apk
 )
 ```
 

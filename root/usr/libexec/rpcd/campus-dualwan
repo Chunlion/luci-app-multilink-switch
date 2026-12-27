@@ -9,7 +9,7 @@ const GUARD='/var/lock/campus-dualwan-rpc.guard', CLI='/usr/libexec/campus-dualw
 const fields=['enabled','auto_login','mode4','mode6','campus_iface','f50_iface',
 	'campus_v6','f50_v6','campus_weight','f50_weight','interval','portal_ip','username'];
 const modes=['campus','f50','campus_first','f50_first','balance'];
-const verbs={get:{},status:{},apply:{config:{},password_action:'',password:''},login:{}};
+const verbs={get:{},status:{},apply:{config:{},password_action:'',password:'',revision:''},login:{}};
 const fail=(msg)=>({ok:false,message:msg});
 const ok=(msg)=>({ok:true,message:msg});
 function interfaces(u) {
@@ -17,7 +17,7 @@ function interfaces(u) {
 	u.foreach('network','interface', (s) => {
 		let n=s['.name'];
 		if (match(n,/^[A-Za-z_][A-Za-z0-9_]{0,14}$/) && !s['.anonymous'] &&
-		    n!='lan' && n!='loopback') push(names,n);
+		    !match(n,/^(lan|loopback|globals|cdw[46]|cdw_lan[46]|c[46]_(campus|f50))$/)) push(names,n);
 	});
 	return sort(names);
 }
@@ -25,7 +25,14 @@ function privateConfig() {
 	let s=fs.lstat(FILE);
 	return s && s.type=='file' && s.uid===0 && s.gid===0 && !(s.mode & 077) && s.size<=65536;
 }
+// Detect stale LuCI tabs without returning a digest derived from a password.
+function revision() {
+	let s=fs.lstat(FILE);
+	return s ? sprintf('%s-%s',s.inode,s.mtime) : '';
+}
 function get() {
+	let guard=fs.open(GUARD,'ae',0600);
+	if (!guard || !guard.lock('sn')) return fail('正在应用设置，请稍后刷新页面。');
 	if (!privateConfig()) return fail('请确认插件配置属于 root，且仅 root 可读写。');
 	let u=cursor(), o=u.get_all(CFG,'main');
 	if (!o) return fail('缺少校园网插件的配置文件。');
@@ -37,7 +44,7 @@ function get() {
 		else v[k]=val;
 	}
 	v.has_password=!!length(o.password ?? '');
-	return {config:v,interfaces:interfaces(u)};
+	return {config:v,interfaces:interfaces(u),revision:revision()};
 }
 function status() {
 	let out={}, p=fs.popen(CLI+' status 2>/dev/null','r');
@@ -45,7 +52,7 @@ function status() {
 		let raw=p.read(8193), ret=p.close();
 		if (ret===0 && length(raw)<=8192) {
 			let st=json(raw);
-			for (let k in ['v4','v6','auth','detail','updated'])
+			for (let k in ['v4','v6','auth','detail','updated','checked','campus','f50'])
 				if (type(st[k])=='string' && length(st[k])<=512) out[k]=st[k];
 		}
 	}
@@ -64,7 +71,8 @@ function private4(s) {
 function check(v,action,pw) {
 	if (type(v)!='object' || length(keys(v))!=length(fields)) return '配置字段不完整，请刷新页面。';
 	for (let k in fields) if (!(k in v)) return '配置包含未知字段，请刷新页面。';
-	if (type(v.enabled)!='bool' || type(v.auto_login)!='bool' || index(modes,v.mode4)<0 ||
+	if (type(v.mode4)!='string' || type(v.mode6)!='string' ||
+	    type(v.enabled)!='bool' || type(v.auto_login)!='bool' || index(modes,v.mode4)<0 ||
 	    (v.mode6!='disabled' && index(modes,v.mode6)<0)) return '出口策略无效。';
 	for (let k in ['campus_weight','f50_weight','interval']) {
 		if (type(v[k])!='int' || v[k]<(k=='interval'?30:1) || v[k]>(k=='interval'?3600:100))
@@ -73,15 +81,18 @@ function check(v,action,pw) {
 	if (!private4(v.portal_ip)) return '请输入校园网认证服务器的私有 IPv4 地址。';
 	if (!textok(v.username,128) || !textok(pw,256) || index(['keep','set','clear'],action)<0 ||
 	    (action=='set') != !!length(pw)) return '账号或密码设置无效。';
-	let ns=interfaces(cursor());
+	let ns=interfaces(cursor()), used=[];
 	for (let k in ['campus_iface','f50_iface','campus_v6','f50_v6']) {
 		let n=v[k];
 		if (type(n)!='string' || (length(n) && !match(n,/^[A-Za-z_][A-Za-z0-9_]{0,14}$/)))
 			return '接口名称无效。';
-		if (v.enabled && length(n) && index(ns,n)<0) return '接口不存在，请刷新后重新选择。';
+		if (!v.enabled || (k=='campus_v6' && (v.mode6=='disabled' || v.mode6=='f50')) ||
+		    (k=='f50_v6' && (v.mode6=='disabled' || v.mode6=='campus'))) continue;
+		if (!length(n)) return match(k,/_v6$/) ? '请为所选 IPv6 策略指定接口。' : '请选择两条 IPv4 上联。';
+		if (index(ns,n)<0) return '接口不存在或名称与策略冲突，请重新选择。';
+		if (index(used,n)>=0) return '每条启用的 IPv4 和 IPv6 上联都要使用独立的逻辑接口。';
+		push(used,n);
 	}
-	if (v.enabled && (!v.campus_iface || !v.f50_iface || v.campus_iface==v.f50_iface))
-		return '请选择两个不同的上联网口。';
 	return '';
 }
 function writePrivate(path,data) {
@@ -93,8 +104,16 @@ function writePrivate(path,data) {
 function cleanStage() {
 	fs.unlink(STAGE+'/delta/'+CFG);
 	fs.rmdir(STAGE+'/delta');
+	fs.unlink(STAGE+'/previous');
 	fs.unlink(STAGE+'/'+CFG);
 	fs.rmdir(STAGE);
+}
+function optionValue(v) {
+	return type(v)=='bool'?(v?'1':'0'):sprintf('%s',v);
+}
+function changed(o,v,action,pw) {
+	for (let k in fields) if ((o[k] ?? '')!==optionValue(v[k])) return true;
+	return action!='keep' && (o.password ?? '')!==pw;
 }
 function stage(old,v,action,pw) {
 	cleanStage();
@@ -102,8 +121,8 @@ function stage(old,v,action,pw) {
 	let u=cursor(STAGE,STAGE+'/delta');
 	if (!u.get(CFG,'main')) return false;
 	for (let k in fields) {
-		let val=type(v[k])=='bool'?(v[k]?'1':'0'):sprintf('%s',v[k]);
-		if ((u.get(CFG,'main',k) ?? '')==val) continue;
+		let val=optionValue(v[k]);
+		if ((u.get(CFG,'main',k) ?? '')===val) continue;
 		if (val=='') { if (!u.delete(CFG,'main',k)) return false; }
 		else if (!u.set(CFG,'main',k,val)) return false;
 	}
@@ -118,18 +137,33 @@ function apply(req) {
 	// marker tells the auth loop to avoid reading not-yet-accepted settings.
 	let guard=fs.open(GUARD,'ae',0600);
 	if (!guard || !guard.lock('xn')) return fail('另一个设置请求正在处理，请稍后再试。');
-	let result, old, swapped=false;
+	let result, candidate, swapped=false;
 	try {
 		fs.unlink(LOCK+'/pid'); fs.rmdir(LOCK);
 		if (!fs.mkdir(LOCK,0700) || !writePrivate(LOCK+'/pid',fs.readlink('/proc/self')+'\n'))
 			die('lock');
-		let changes=cursor().changes(CFG);
 		if (!privateConfig()) die('file');
-		if (changes && length(keys(changes))) { result=fail('此插件有其他未提交的 UCI 改动，请先处理。'); }
+		let u=cursor(), changes=u.changes(CFG), o=u.get_all(CFG,'main');
+		if (!o) die('file');
+		if (changes && length(keys(changes))) result=fail('此插件有其他未提交的 UCI 改动，请先处理。');
+		else if (req.revision!=null && req.revision!==revision())
+			result=fail('设置已被其他页面修改，请刷新后重新编辑。');
+		else if (action=='keep' && length(o.password ?? '') &&
+		         (v.portal_ip!==o.portal_ip || v.campus_iface!==(o.campus_iface ?? '') || v.username!==(o.username ?? '')))
+			result=fail('更换校园网接口、认证地址或账号时，请重新输入密码或清除已保存的密码。');
 		else {
-			old=fs.readfile(FILE);
-			if (old==null || !stage(old,v,action,pw) || !fs.rename(STAGE+'/'+CFG,FILE)) die('stage');
-			swapped=true;
+			// A repeated apply must still check the live rules. Skip rewriting
+			// the flash-backed configuration if the settings are identical.
+			if (changed(o,v,action,pw)) {
+				let old=fs.readfile(FILE);
+				if (old==null || !stage(old,v,action,pw)) die('stage');
+				candidate=fs.readfile(STAGE+'/'+CFG);
+				// Reserve the exact original bytes before applying. Rollback
+				// must not require allocating a second copy on a full overlay.
+				if (!candidate || !writePrivate(STAGE+'/previous',old) ||
+				    !privateConfig() || fs.readfile(FILE)!==old || !fs.rename(STAGE+'/'+CFG,FILE)) die('stage');
+				swapped=true;
+			}
 			if (system(CLI+' apply >/dev/null 2>&1')!==0) {
 				let detail;
 				try { detail=status().detail; } catch (_) {}
@@ -138,11 +172,13 @@ function apply(req) {
 		}
 	} catch (_) { result=fail('未能安全写入或应用配置，请核对文件权限和可用空间。'); }
 	if (!result.ok && swapped) {
-		// CLI is responsible for rolling back its mwan3 and firewall state.
-		// Restore only this app's own config, without committing other UCI edits.
-		if (!writePrivate(STAGE+'/'+CFG,old) || !fs.rename(STAGE+'/'+CFG,FILE))
+		if (!privateConfig() || fs.readfile(FILE)!==candidate)
+			result=fail('检测到外部配置变更，未覆盖，请刷新核对设置。');
+		else if (!fs.rename(STAGE+'/previous',FILE))
 			result=fail('恢复旧配置失败，请检查路由器存储后再继续。');
+		else result.revision=revision();
 	}
+	if (result.ok) result.revision=revision();
 	cleanStage(); fs.unlink(LOCK+'/pid'); fs.rmdir(LOCK); guard.close();
 	return result;
 }
@@ -154,7 +190,7 @@ function readBody() {
 function transaction() {
 	let req=json(readBody());
 	if (type(req)!='object') return fail('提交内容无效。');
-	for (let k in keys(req)) if (index(['config','password','password_action','ubus_rpc_session'],k)<0)
+	for (let k in keys(req)) if (index(['config','password','password_action','revision','ubus_rpc_session'],k)<0)
 		return fail('请求中存在未知字段。');
 	return apply(req);
 }

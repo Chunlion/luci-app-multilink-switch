@@ -26,6 +26,9 @@ def app(name,line):
 def lookup(opt,default=None):
     return args[args.index(opt)+1] if opt in args else default
 if cmd=="uci":
+    if args[:2]==["-q","changes"]:
+        if S.get("pending")==args[2]: print("pending edit")
+        sys.exit(0)
     assert args[:2]==["-q","get"]
     name=args[2].split('.')[-1]
     app('reads',name)
@@ -34,7 +37,7 @@ if cmd=="uci":
 elif cmd=="ubus":
     assert args[0]=="call" and args[2]=="status"
     name=args[1].split('.')[-1]
-    dev={"campus":S.get("dev","wan"),"mobile":S.get("mobile_dev","eth1"),"lan":"br-lan"}.get(name,"?")
+    dev={"campus":S.get("dev","wan"),"mobile":S.get("mobile_dev","eth1"),"lan":S.get("lan_dev","br-lan")}.get(name,"?")
     print(json.dumps({"l3_device":dev,"up":not S.get("down",False)}))
 elif cmd=="jsonfilter":
     print(str(json.load(sys.stdin)[lookup('-e')[2:]]).lower())
@@ -152,6 +155,22 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.run_auth(dead_probe=True),11);self.assertFalse(self.got("posts"))
     def test_generic_ok_is_not_auth(self):
         self.assertEqual(self.run_auth(probe_code=200),11);self.assertFalse(self.got("posts"))
+    def test_ignore_commented_or_inactive_forms(self):
+        for wrapper in ('<!-- %s -->', '<textarea>%s</textarea>', '<template>%s</template>'):
+            self.assertEqual(self.run_auth(form=wrapper % FORM), 11)
+        self.assertFalse(self.got("posts"))
+    def test_duplicate_action_cannot_use_page_as_fallback(self):
+        form=FORM.replace('action=', 'action="/other" action=')
+        self.assertEqual(self.run_auth(redir="http://172.18.3.3/0.htm",form=form),11)
+        self.assertFalse(self.got("posts"))
+    def test_no_secret_read_with_pending_config(self):
+        for cfg in ("campus_dualwan","network"):
+            self.assertEqual(self.run_auth(pending=cfg),13)
+        self.assertNotIn("password",self.got("reads"))
+        self.assertFalse(self.got("posts"))
+    def test_no_probe_when_lan_device_unknown(self):
+        self.assertEqual(self.run_auth(lan_dev=""),11)
+        self.assertFalse(self.got("requests"))
     def test_false_redirect_ignored(self):
         self.assertEqual(self.run_auth(redir='http://172.18.3.3.evil.invalid/'),11)
         self.assertTrue(all('evil' not in u for u in self.got("requests")))
@@ -202,7 +221,7 @@ class PortalTest(unittest.TestCase):
     def test_rejected_post_not_retried(self):
         self.assertEqual(self.run_auth(post_code=403),12);self.assertEqual(len(self.got('posts')),1)
     def test_post_response_not_online_evidence(self):
-        self.assertEqual(self.run_auth(post_offline=True),11);self.assertEqual(len(self.got('posts')),1)
+        self.assertEqual(self.run_auth(post_offline=True),14);self.assertEqual(len(self.got('posts')),1)
     @unittest.skipUnless(shutil.which("curl"), "real curl binary not installed")
     def test_real_curl_local_form_cookie_body_and_no_redirect_follow(self):
         with http.server.HTTPServer(('127.0.0.1',0),Handler) as server:

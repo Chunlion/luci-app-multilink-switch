@@ -86,6 +86,37 @@ class NativeRpc(unittest.TestCase):
         self.assertTrue(self.apply('clear')['ok']); self.assertFalse(self.call('get')['config']['has_password'])
         self.assertEqual(stat.S_IMODE(self.conffile.stat().st_mode),0o600)
         self.assertFalse((self.t/'config'/'.campus-dualwan-stage').exists())
+    def test_active_ipv6_validation_and_inactive_selections(self):
+        for v in [dict(mode6='campus'), dict(mode6='f50',f50_v6='campus'),
+                  dict(mode6='balance',campus_v6='campus6',f50_v6='campus6')]:
+            self.assertFalse(self.apply(**v)['ok'])
+        self.assertTrue(self.apply(mode6='campus',campus_v6='campus6',f50_v6='gone')['ok'])
+        self.assertTrue(self.apply(enabled=False,campus_iface='removed')['ok'])
+
+    def test_password_not_reused_for_another_account_portal_or_uplink(self):
+        self.assertTrue(self.apply('set','fixture-only')['ok'])
+        before=self.conffile.read_bytes()
+        for opts in [dict(username='other'),dict(portal_ip='10.1.1.1'),
+                     dict(campus_iface='wwan',f50_iface='campus')]:
+            self.assertFalse(self.apply(**opts)['ok'])
+            self.assertEqual(self.conffile.read_bytes(),before)
+        self.assertTrue(self.apply('clear',portal_ip='10.1.1.1')['ok'])
+
+    def test_stale_tab_rejected_and_noop_keeps_inode(self):
+        old=self.call('get')['revision']
+        saved=self.apply()
+        self.assertTrue(saved['ok'])
+        self.assertNotEqual(old,saved['revision'])
+        body=dict(config=BASE,password_action='keep',password='',revision=old)
+        self.assertFalse(self.call('apply',body)['ok'])
+        body['revision']=saved['revision']
+        self.assertEqual(self.call('apply',body)['revision'],saved['revision'])
+        (self.t/'runtime'/'fail').touch()
+        body['config']=dict(BASE,mode4='balance')
+        failed=self.call('apply',body)
+        self.assertFalse(failed['ok'])
+        self.assertEqual(failed['revision'],self.call('get')['revision'])
+
     def test_reject_and_restore_exact_bytes(self):
         before=self.conffile.read_bytes()
         for opts in [dict(mode6='x'),dict(mode4='disabled'),dict(campus_weight=0),dict(interval=20),
@@ -101,9 +132,30 @@ class NativeRpc(unittest.TestCase):
     def test_real_ubus_dispatch(self):
         # User has a chosen login in the actual LuCI session; this independent test
         # checks rpcd discovers and dispatches the real executable (local ubus).
-        cmd = "mkdir -p /tmp/run/ubus; ubusd -s /tmp/run/ubus/ubus.sock >/dev/null 2>&1 & u=$!; rpcd -s /tmp/run/ubus/ubus.sock -t 10 >/dev/null 2>&1 & d=$!; trap 'kill $d $u 2>/dev/null' EXIT; i=0; while [ $i -lt 8 ]; do ubus -s /tmp/run/ubus/ubus.sock list campus-dualwan 2>/dev/null | grep -q '^campus-dualwan$' && break; sleep 1; i=$((i+1)); done; ubus -s /tmp/run/ubus/ubus.sock call campus-dualwan get"
-        reply=json.loads(subprocess.check_output(self.bw+['/bin/sh','-c',cmd],timeout=12))
-        self.assertEqual(reply['config']['portal_ip'],'172.18.3.3')
+        cmd = """
+        set -e
+        mkdir -p /tmp/run/ubus
+        socket=/tmp/run/ubus/ubus.sock
+        ubusd -s "$socket" >/dev/null 2>&1 & u=$!
+        trap 'kill $d $u 2>/dev/null || true' EXIT
+        i=0
+        while [ ! -S "$socket" ] && [ $i -lt 3 ]; do sleep 1; i=$((i+1)); done
+        rpcd -s "$socket" -t 10 >/dev/null 2>&1 & d=$!
+        i=0
+        while [ $i -lt 8 ]; do
+            ubus -s "$socket" list campus-dualwan 2>/dev/null | grep -q '^campus-dualwan$' && break
+            sleep 1; i=$((i+1))
+        done
+        ubus -s "$socket" call campus-dualwan apply "$1" >/tmp/reply
+        ubus -s "$socket" call campus-dualwan get
+        """
+        body=dict(config=BASE,password_action='keep',password='',revision=self.call('get')['revision'])
+        reply=json.loads(subprocess.check_output(self.bw+['/bin/sh','-c',cmd,'test',json.dumps(body)],timeout=14))
+        applied=json.loads((self.t/'runtime'/'reply').read_text())
+        self.assertTrue(applied['ok'],applied)
+        self.assertEqual(reply['revision'],applied['revision'])
+        self.assertEqual(reply['config'],dict(BASE,has_password=False))
+
     def test_rpc_deadline_does_not_abandon_rollback(self):
         # Imitate rpcd exec.c: at the request deadline it kills only the
         # immediate plugin process. Its transaction must still hold the lock,
@@ -134,6 +186,7 @@ class NativeRpc(unittest.TestCase):
             p.stdin.close(); t=time.monotonic()+3
             while not (self.t/'runtime'/'lock'/'campus-dualwan-rpc.lock').is_dir() and time.monotonic()<t: time.sleep(.02)
             self.assertFalse(self.apply()['ok'])
+            self.assertNotIn('config', self.call('get'))
             reply=json.loads(p.stdout.read()); self.assertTrue(reply['ok'])
             p.wait(timeout=5)
 
@@ -157,10 +210,10 @@ class BrowserView(unittest.TestCase):
                   window.view={extend:x=>x};window.L={hasViewPermission:()=>!window.ro,resource:()=> 'data:text/css,'};
                   window.poll={add:()=>{}};window.rpc={declare:d=>async(...args)=>{
                     window.calls.push(d.method);
-                    if(d.method==='get')return {config:window.fixture,interfaces:['campus','wwan','campus6','wwan6']};
-                    if(d.method==='status')return {v4:'校园网',v6:'阻止外网',auth:'已认证',detail:'<not-html>'};
+                    if(d.method==='get')return {config:window.fixture,revision:'initial',interfaces:['campus','wwan','campus6','wwan6']};
+                    if(d.method==='status')return {v4:'校园网',v6:'阻止外网',auth:'已认证',detail:'<not-html>',campus:'接口未就绪',f50:'已获取地址和默认路由',checked:'12:00'};
                     if(d.method==='apply'){window.saved=args;if(window.rejectApply)return {ok:false,message:'配置未应用'};}
-                    return {ok:true,message:'已应用。'};
+                    return {ok:true,message:'已应用。',revision:'saved'};
                   }};
                 }""")
                 page.evaluate("(c)=>window.fixture=c",dict(BASE,has_password=True))
@@ -171,21 +224,39 @@ class BrowserView(unittest.TestCase):
                 self.assertEqual(page.locator('not-html').count(),0)
                 self.assertFalse(page.locator('#cdw-campus_weight').is_visible())
                 self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"),width)
+                self.assertIn('接口未就绪',page.inner_text('.cdw'))
+                self.assertTrue(page.is_disabled('#cdw-campus_v6'))
+                page.select_option('#cdw-f50_iface','campus')
+                self.assertFalse(page.evaluate("document.querySelector('form').checkValidity()"))
+                page.fill('#cdw-portal_ip','10.5.0.2')
+                self.assertFalse(page.evaluate("document.querySelector('#cdw-password').checkValidity()"))
+                page.get_by_text('撤销编辑').click()
+                self.assertEqual(page.input_value('#cdw-f50_iface'),'wwan')
+                self.assertEqual(page.input_value('#cdw-portal_ip'),'172.18.3.3')
                 page.select_option('#cdw-mode4','balance');page.select_option('#cdw-mode6','f50')
+                self.assertFalse(page.evaluate("document.querySelector('form').checkValidity()"))
                 page.select_option('#cdw-f50_v6','wwan6');page.fill('#cdw-campus_weight','3')
                 self.assertTrue(page.locator('#cdw-campus_weight').is_visible())
+                self.assertIn('校园网 75%', page.inner_text('.cdw'))
+                page.get_by_text('刷新状态').click()
+                self.assertEqual(page.input_value('#cdw-campus_weight'),'3')
                 if os.environ.get('CDW_SCREENSHOT_DIR'):
                     dest=Path(os.environ['CDW_SCREENSHOT_DIR']);dest.mkdir(parents=True,exist_ok=True)
                     page.screenshot(path=str(dest/('luci-view-'+str(width)+'.png')),full_page=True)
                 page.click('button[type=submit]')
                 page.wait_for_function('window.saved !== null')
-                initial=page.evaluate('window.saved');self.assertEqual(initial[1:],['keep',''])
+                initial=page.evaluate('window.saved');self.assertEqual(initial[1:],['keep','','initial'])
                 self.assertEqual((initial[0]['mode4'],initial[0]['mode6']),('balance','f50'))
                 page.fill('#cdw-password','new value'); page.click('button[type=submit]')
                 page.wait_for_function("window.saved[1] === 'set'")
                 self.assertEqual(page.locator('#cdw-password').input_value(),'')
+                self.assertEqual(page.evaluate('window.saved[3]'),'saved')
                 page.check('#cdw-forget');page.click('button[type=submit]')
                 page.wait_for_function("window.saved[1] === 'clear'")
+                page.select_option('#cdw-mode4','f50')
+                page.click('button[type=submit]')
+                self.assertTrue(page.get_by_text('立即检查并认证').is_disabled())
+                page.select_option('#cdw-mode4','balance')
                 page.evaluate('window.rejectApply=true');page.fill('#cdw-campus_weight','9');page.click('button[type=submit]')
                 page.wait_for_function("document.querySelector('[role=status]').textContent.includes('未应用')"); self.assertTrue(page.locator('button[type=submit]').is_enabled())
                 page.evaluate("async()=>{document.body.replaceChildren();window.ro=true;calls.length=0;document.body.append(app.render(await app.load()));}")
