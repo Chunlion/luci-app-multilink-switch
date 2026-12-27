@@ -22,7 +22,7 @@ jobs:
       matrix:
         version: ['24.10.7', '25.12.2']
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
       - name: Install SDK prerequisites
         run: |
           sudo apt-get update
@@ -83,7 +83,7 @@ jobs:
             [ ! -f "$t" ] || { js_count=$((js_count+1)); node "$t"; }
           done
           echo "SCRIPT_TEST_SUMMARY shell=$shell_count javascript=$js_count"
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (Node24)
         with:
           path: ~/.cache/campus-dualwan/
           key: immutable-sdk-${{ runner.os }}-${{ matrix.version }}-ramips-mt7621
@@ -99,7 +99,7 @@ jobs:
             --makefile Makefile \
             --source-commit "$(git rev-parse HEAD)" \
             --source-date-epoch "$(git show -s --format=%ct HEAD)"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: campus-dualwan-${{ matrix.version }}-${{ github.sha }}
           path: dist/${{ matrix.version }}/
@@ -107,7 +107,7 @@ jobs:
           if-no-files-found: error
       - name: Upload CI test summary
         if: ${{ always() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: campus-dualwan-ci-summary-${{ matrix.version }}-${{ github.sha }}
           path: ${{ runner.temp }}/ci-test-summary-${{ matrix.version }}.txt
@@ -118,7 +118,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
       - name: Install pinned Playwright and Chromium in isolated venv
         run: |
           sudo apt-get update
