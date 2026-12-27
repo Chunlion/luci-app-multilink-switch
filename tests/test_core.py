@@ -177,6 +177,29 @@ class Core(unittest.TestCase):
             for role in ('campus','f50'): self.assertIn(f"use_member 'c{fam}_{role}'",s)
     def test_refuse_v6_without_pd(self):
         self.change(mode6='campus'); self.cli('apply',False); self.assertFalse((self.t/'running').exists())
+    def test_mixed_foreign_priority_table_mark_refuses_without_mutation(self):
+        """Mixed foreign routing state must stay fail-closed and byte-identical."""
+        foreign_rules = self.t / 'foreign_rules'
+        foreign_tables = self.t / 'foreign_tables'
+        foreign_rules.write_text(
+            "1350: from all lookup 90\n"
+            "2061: from all fwmark 0x3d00/0x3f00 6\n"
+            "2062: from all fwmark 0x3e00/0x3f00 7\n"
+            "4500: from all fwmark 0x1100/0xff00 lookup 101\n"
+        )
+        foreign_tables.write_text("100.64.0.0/10 dev tailscale0 table 52\n")
+        before_stock = self.stock.read_bytes()
+        before_rules = foreign_rules.read_bytes()
+        before_tables = foreign_tables.read_bytes()
+
+        self.cli('apply', False)
+
+        self.assertEqual(self.stock.read_bytes(), before_stock)
+        self.assertEqual(foreign_rules.read_bytes(), before_rules)
+        self.assertEqual(foreign_tables.read_bytes(), before_tables)
+        self.assertFalse((self.t / 'state').exists())
+        self.assertFalse((self.t / 'nft').exists())
+
     def test_foreign_rule(self):
         (self.t/'foreign_rules').write_text("2001: from all fwmark 0x5 lookup 100\n")
         self.cli('apply',False); self.assertFalse((self.t/'running').exists())
