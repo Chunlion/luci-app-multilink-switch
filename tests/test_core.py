@@ -53,6 +53,7 @@ ip)
  *'rule list') if [ -f "$T/running" ]; then
  case "$1" in -N) echo '2061: from all fwmark 0x3d00/0x3f00 6'; echo '2062: from all fwmark 0x3e00/0x3f00 7';; *) echo '2062: from all fwmark 0x3e00/0x3f00 unreachable';; esac; fi
  readv foreign_rules; exit 0;;
+ *'-4 route show table all') readv foreign_tables4; exit 0;;
  *'route show table all') readv foreign_tables; exit 0;;
  '-4 route show table main default dev eth1') [ ! -f "$T/no-route" ] || exit 0; echo 'default via 192.168.0.1 dev eth1 metric 20';;
  '-4 route get 192.168.0.1 oif eth1') echo '192.168.0.1 dev eth1 src 192.168.0.2';;
@@ -228,7 +229,7 @@ class Core(unittest.TestCase):
             'default via 192.168.0.1 dev eth1 metric 20 '
             'proto dhcp scope global src 192.168.0.2\n'
         )
-        foreign = self.t / 'foreign_tables'
+        foreign = self.t / 'foreign_tables4'
         foreign.write_text(main_route + table_route + '\n')
         before = (
             self.stock.read_bytes(),
