@@ -110,6 +110,24 @@ run_artifacts_safe() {
         regular_artifact "$path" || return 1
     done
 }
+rpc_guard_prepare() {
+    # RPCGUARD is a private lock artifact. Refuse symlinks, directories,
+    # FIFOs, and hardlinks before any descriptor is opened.
+    if [ -e "$RPCGUARD" ] || [ -L "$RPCGUARD" ]; then
+        regular_artifact "$RPCGUARD" || return 1
+    else
+        : | private_write "$RPCGUARD" || return 1
+    fi
+    regular_artifact "$RPCGUARD"
+}
+rpc_guarded() (
+    rpc_guard_prepare || return 1
+    # Keep the only RPCGUARD descriptor open in this helper. Callers never
+    # attach a redirection to the hostile path themselves.
+    exec 8>>"$RPCGUARD" || return 1
+    "$@"
+)
+
 name() { case "$1" in ''|[0-9]*|*[!A-Za-z0-9_]*) return 1;; esac; [ "${#1}" -le 15 ]; }
 devname() { case "$1" in ''|-*|*[!A-Za-z0-9_.-]*) return 1;; esac; [ "${#1}" -le 15 ]; }
 number() { case "$1" in ''|0[0-9]*|*[!0-9]*) return 1;; esac; [ "${#1}" -le 4 ] && [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]; }
@@ -125,6 +143,7 @@ prep() {
     fi
     chmod 700 "$RUN" || return 1
     run_artifacts_safe || return 1
+    rpc_guard_prepare || return 1
 }
 # BusyBox flock has no -w. Bound contention without requiring GNU flock.
 locked() (
@@ -710,15 +729,18 @@ same_generation() {
     [ ! -f "$RUN/recheck" ] && [ "$1" = "$(sha "$ETC/config/campus_dualwan")" ] &&
         recovery_ready && ready
 }
-guarded_login() (
+guarded_login_inner() {
     # Revalidate under both locks before letting the helper read credentials.
+    exec 9>>"$RUN/controller.lock" || return 15
     flock -s -n 8 && flock -s -n 9 || return 15
     recovery_ready && same_generation "$generation" && uses_campus &&
         { [ "$manual" = 1 ] || [ "$(cfg auto_login)" = 1 ]; } || return 15
     "$AUTH" login "$c4"
-) 8>>"$RPCGUARD" 9>>"$RUN/controller.lock"
-rpc_idle() ( flock -s -n 8 ) 8>>"$RPCGUARD"
-publish_health() (
+}
+guarded_login() { rpc_guarded guarded_login_inner; }
+rpc_idle_inner() { flock -s -n 8; }
+rpc_idle() { rpc_guarded rpc_idle_inner; }
+publish_health_inner() {
     local target=offline current dev action now delay
     flock -s -n 8 && same_generation "$generation" || return 0
     if [ "$attempted" = 1 ] && [ "$rc" != 0 ]; then
@@ -743,7 +765,8 @@ publish_health() (
     dev=$(l3 "$c4"); devname "$dev" || return 0
     [ "$target" = online ] && action=connected || action=disconnected
     ACTION=$action INTERFACE=$c4 DEVICE=$dev sh "$HOOK" >/dev/null 2>&1
-) 8>>"$RPCGUARD"
+}
+publish_health() { rpc_guarded publish_health_inner; }
 identity_fault_mark() {
     local msg="$1"
     [ -n "$msg" ] || msg='接口身份发生变化，保护状态未确认，请重新应用'
@@ -882,14 +905,16 @@ tick() (
         else waiting=1; fi
     fi
     locked publish_health
-) 7>>"$RUN/probe.lock" 8>>"$RPCGUARD"
-queue_login() (
+}
+tick() { rpc_guarded tick_inner; }
+queue_login_inner() {
     flock -s -n 8 || return 1
     options
     recovery_ready && ready && uses_campus &&
         "$SELF" running >/dev/null 2>&1 || return 1
     : | private_write "$RUN/login"
-) 8>>"$RPCGUARD"
+}
+queue_login() { rpc_guarded queue_login_inner; }
 active_path() {
     local fam=$1 cmd
     [ "$fam" = 4 ] && cmd=iptables || cmd=ip6tables
@@ -983,9 +1008,10 @@ status_json() {
     json_add_string campus "$campus"; json_add_string f50 "$f50"; json_add_string checked "$checked"
     json_add_string detail "${detail:-未更改线路}"; json_add_string updated "$updated"; json_dump
 }
-reconcile() (
+reconcile_inner() {
     flock -s -n 8 && apply_locked boot
-) 8>>"$RPCGUARD"
+}
+reconcile() { rpc_guarded reconcile_inner; }
 run_service() {
     local now next=0 gap ok=0
     # Poll cheap tmpfs signals, not UCI. An apply always schedules a fresh
