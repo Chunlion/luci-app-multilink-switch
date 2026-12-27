@@ -252,7 +252,7 @@ return view.extend({
 			el('div',{class:'cdw-grid'},
 				field(t('IPv4 出口'),controls.mode4,t('固定模式不会自动回退；优先模式只为新连接切换；均衡按权重分配新连接。')),
 				field(t('IPv6 出口'),controls.mode6,t('禁用表示阻止受管 LAN 使用 IPv6 外网；其余模式与 IPv4 相同。'))),
-			weights, ratio, el('p',{class:'cdw-note'},t('按连接分配，不会叠加单次下载的带宽；切换公网 IP 后，已有连接可能需要重连；选用 F50 会消耗其流量。'))));
+			weights, ratio, el('p',{class:'cdw-note'},t('按连接分配，不会叠加单次下载的带宽。切换公网 IP 后，已有连接可能需要重连；选用 F50 会消耗其流量。'))));
 		box.appendChild(block(t('线路接口'), el('p',{class:'cdw-note'},'选网络 → 接口里已有的上联网口，不要选 LAN。IPv6 单线需要可用的 LAN 委派前缀或已配置 NAT66；IPv6 主备与均衡要求两条上联已有 NAT66 及各自默认路由。插件不会替你打开 NAT66。'),
 			el('div',{class:'cdw-grid'},field(t('校园网 IPv4 接口'),mkIf('campus_iface',t('选择校园网接口'))),
 				field(t('F50 IPv4 接口'),mkIf('f50_iface',t('选择 USB 上联接口'))),
