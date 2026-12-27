@@ -42,21 +42,36 @@ jobs:
             ucode_output=$(mktemp)
             trap 'rm -f "$ucode_output"' EXIT
             ucode -c -o "$ucode_output" "$ucode_file"
+            echo "OPTIONAL_CAPABILITY ucode_syntax=executed"
           else
             echo "ucode syntax check skipped: target ucode is not available on this ubuntu runner"
+            echo "OPTIONAL_CAPABILITY ucode_syntax=skipped reason=ucode-not-installed"
           fi
           while IFS= read -r -d '' file; do node --check "$file"; done < <(find root scripts tests -type f -name '*.js' -print0)
       - name: Run optional R3G MIPS RPC smoke
         env:
           CDW_R3G_ROOTFS: ${{ vars.CDW_R3G_ROOTFS }}
           CDW_STATIC_QEMU_MIPSEL: ${{ vars.CDW_STATIC_QEMU_MIPSEL }}
-        run: tests/r3g_rpc_smoke.sh
+        run: |
+          if [[ -n "${CDW_R3G_ROOTFS:-}" && -n "${CDW_STATIC_QEMU_MIPSEL:-}" ]]; then
+            tests/r3g_rpc_smoke.sh
+            echo "OPTIONAL_CAPABILITY r3g_mips_rpc=executed"
+          else
+            tests/r3g_rpc_smoke.sh
+            echo "OPTIONAL_CAPABILITY r3g_mips_rpc=skipped reason=fixture-not-configured"
+          fi
       - name: Run unit tests
         run: |
-          python3 -m unittest discover -s tests -p 'test_*.py'
-          python3 -m unittest discover -s tests -p 'review_*.py'
-          for t in tests/test_*.sh; do [ ! -f "$t" ] || bash "$t"; done
-          for t in tests/test_*.js; do [ ! -f "$t" ] || node "$t"; done
+          python3 scripts/ci-test-summary.py
+          shell_count=0
+          for t in tests/test_*.sh; do
+            [ ! -f "$t" ] || { shell_count=$((shell_count+1)); bash "$t"; }
+          done
+          js_count=0
+          for t in tests/test_*.js; do
+            [ ! -f "$t" ] || { js_count=$((js_count+1)); node "$t"; }
+          done
+          echo "SCRIPT_TEST_SUMMARY shell=$shell_count javascript=$js_count"
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: ~/.cache/campus-dualwan/

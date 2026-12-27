@@ -15,14 +15,13 @@ The build workflow pins `actions/checkout`, `actions/cache`, and `actions/upload
 
 ## 当前自动测试
 
-GitHub Actions 会在 24.10.7 和 25.12.2 SDK 矩阵中运行 Python 合同/事务、故障注入、认证边界、生命周期和前端静态检查，并分别完成 IPK/APK 打包校验。测试命令如下：
+每个 GitHub Actions SDK 矩阵 job 都运行 `scripts/ci-test-summary.py`，从当前 checkout 动态发现并执行 `test_*.py` 与 `review_*.py`。日志会输出 `UNIT_TEST_SUITE`、`UNIT_TEST_SUMMARY`（`run`、`passed`、`skipped`、`failures`、`errors`）、每个 `UNIT_TEST_SKIP` 的 JSON 原因，以及可识别环境缺口的 `UNIT_TEST_OPTIONAL_CAPABILITY` 分类；`passed` 明确扣除 skip、失败和错误，不会把可选环境缺失算作通过。shell/JavaScript 脚本由同一步执行并输出 `SCRIPT_TEST_SUMMARY`，ucode 编译器与 R3G MIPS smoke 则输出 `OPTIONAL_CAPABILITY` 的 `executed` 或 `skipped` 状态。
+
+测试集合会随每一轮新增用例变化，本文不硬编码旧 run ID 或测试数量；以目标提交对应的 Actions job summary 为准。默认测试使用虚构账号、接口、认证表单和隔离模拟服务，不连接真实校园网、F50 或 R3G。任何可选环境缺失都应按测试脚本明确标为 **skipped**，不能把跳过当成通过。
 
 ```sh
-python3 -m unittest discover -s tests -p 'test_*.py'
-python3 -m unittest discover -s tests -p 'review_*.py'
+python3 scripts/ci-test-summary.py
 ```
-
-测试集合会随每一轮新增用例变化，本文不再硬编码旧 run ID 或旧的通过/跳过数量；以目标提交对应的 GitHub Actions job summary 为准。默认测试使用虚构账号、接口、认证表单和隔离模拟服务，不连接真实校园网、F50 或 R3G。任何可选环境缺失都应按测试脚本明确标为 **skipped**，不能把跳过当成通过。
 
 tests/test_lifecycle.py 覆盖 IPK prerm 与 APK pre-deinstall 的同一恢复路径、staging（IPKG_INSTROOT）保护、init 脚本缺失、还原失败及残留托管状态。它验证的是 shell 契约和模拟文件，不等同于在实际 opkg/apk 数据库上升级或卸载；现场仍应先禁用并确认恢复，再进行包操作。
 
@@ -30,7 +29,7 @@ tests/test_lifecycle.py 覆盖 IPK prerm 与 APK pre-deinstall 的同一恢复�
 
 ```sh
 OPENWRT_ROOTFS=/path/to/rootfs CDW_BROWSER_TESTS=1 CDW_UBUS_TESTS=1 CDW_NETNS_TESTS=1 \
-  python3 -m unittest discover -s tests -p 'test_*.py'
+  python3 scripts/ci-test-summary.py
 ```
 
 - 控制器使用固件 ash、awk、cmp 和 BusyBox flock，模拟 netifd、mwan3 和系统命令，检查禁用、重复应用、接口选择、网段重叠、外部修改和失败回滚。
