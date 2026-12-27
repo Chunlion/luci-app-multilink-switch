@@ -1,0 +1,277 @@
+"""Always-on source contracts for RPCGUARD no-follow locking.
+
+RPCGUARD is shared by rpcd and the controller.  It is a lock artifact, not an
+ordinary append-only log: following a symlink, hardlink, FIFO, or directory can
+leak a lock operation outside the private lock path or hang a request.  These
+contracts reject raw redirections/fs.open calls unless a shared helper proves a
+regular, single-link, non-directory path first.
+
+The optional native fixture is enabled only by an external OpenWrt harness via
+CDW_RPCGUARD_FIXTURE.  It exercises symlink, hardlink, FIFO, and directory
+collisions and requires the request to fail while an external sentinel remains
+byte-identical.  No fixture is assumed on the ordinary CI runner.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+RPCD = ROOT / "root/usr/libexec/rpcd/campus-dualwan"
+CONTROLLER = ROOT / "root/usr/libexec/campus-dualwan"
+
+
+def _shell_function(source: str, name: str) -> str:
+    """Return a brace-delimited shell function body without assuming helpers."""
+    marker = re.search(
+        rf"(?m)^[ \t]*{re.escape(name)}[ \t]*\(\)[ \t]*\{{",
+        source,
+    )
+    if marker is None:
+        raise AssertionError(f"missing shell function {name}()")
+
+    depth = 1
+    quote: str | None = None
+    escaped = False
+    index = marker.end()
+    while index < len(source):
+        char = source[index]
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif quote is not None:
+            if char == quote:
+                quote = None
+        elif char in ("'", '"'):
+            quote = char
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return source[marker.end():index]
+        index += 1
+    raise AssertionError(f"unterminated shell function {name}()")
+
+
+def _ucode_functions(source: str) -> dict[str, str]:
+    """Collect ucode function bodies with balanced braces."""
+    matches = list(re.finditer(r"(?m)^function ([A-Za-z_][A-Za-z0-9_]*)\s*\(", source))
+    out: dict[str, str] = {}
+    for number, match in enumerate(matches):
+        start = source.find("{", match.end())
+        if start < 0:
+            continue
+        end_limit = matches[number + 1].start() if number + 1 < len(matches) else len(source)
+        depth = 1
+        quote: str | None = None
+        escaped = False
+        index = start + 1
+        while index < end_limit:
+            char = source[index]
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif quote is not None:
+                if char == quote:
+                    quote = None
+            elif char in ("'", '"'):
+                quote = char
+            elif char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+                if depth == 0:
+                    out[match.group(1)] = source[start + 1:index]
+                    break
+            index += 1
+    return out
+
+
+def _verified_ucode_helpers(source: str) -> set[str]:
+    """Find helpers that lstat, reject non-files, and enforce one link."""
+    functions = _ucode_functions(source)
+    feature_cache: dict[str, set[str]] = {}
+
+    def features(name: str, stack: set[str] | None = None) -> set[str]:
+        if name in feature_cache:
+            return feature_cache[name]
+        stack = set() if stack is None else stack
+        if name in stack:
+            return set()
+        stack.add(name)
+        body = functions[name]
+        found: set[str] = set()
+        if "fs.lstat" in body:
+            found.add("lstat")
+        if re.search(r"\btype\s*!?=\s*['\"](?:file|dir)['\"]", body):
+            found.add("type")
+        if re.search(r"\b(?:nlink|links)\b", body):
+            found.add("nlink")
+        if re.search(r"return\s+(?:false|null)|\bdie\s*\(", body):
+            found.add("fail")
+        for callee in functions:
+            if callee != name and re.search(rf"\b{re.escape(callee)}\s*\(", body):
+                found |= features(callee, stack)
+        feature_cache[name] = found
+        return found
+
+    return {
+        name
+        for name in functions
+        if {"lstat", "type", "nlink", "fail"} <= features(name)
+    }
+
+
+def _verified_shell_helpers(source: str) -> set[str]:
+    """Find shell helpers that prove regular, non-symlink, single-link files."""
+    helpers: set[str] = set()
+    for match in re.finditer(
+        r"(?m)^[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*\(\)[ \t]*\{",
+        source,
+    ):
+        name = match.group(1)
+        try:
+            body = _shell_function(source, name)
+        except AssertionError:
+            continue
+        if (
+            "regular_artifact" in body
+            or (
+                re.search(r"stat\s+-c", body)
+                and re.search(r"-L|lstat", body)
+                and re.search(r"\b(?:links|nlink)\b", body)
+            )
+        ):
+            helpers.add(name)
+    return helpers
+
+
+class RpcdRpcGuardContract(unittest.TestCase):
+    def test_guard_open_has_no_follow_single_link_preflight(self):
+        source = RPCD.read_text(encoding="utf-8")
+        functions = _ucode_functions(source)
+        proof_helpers = _verified_ucode_helpers(source)
+
+        self.assertTrue(
+            proof_helpers,
+            "rpcd needs a shared lstat/type/nlink guard-artifact helper",
+        )
+        for name in ("get", "apply"):
+            body = functions.get(name, "")
+            self.assertTrue(body, f"missing rpcd {name}()")
+            offsets = [m.start() for m in re.finditer(r"fs\.open\s*\(\s*GUARD\b", body)]
+            self.assertTrue(offsets, f"{name}() must open the RPC guard")
+            for offset in offsets:
+                before = body[:offset]
+                delegated = any(
+                    re.search(rf"\b{re.escape(helper)}\s*\(\s*(?:GUARD|guard)\b", before)
+                    for helper in proof_helpers
+                )
+                direct = re.search(
+                    r"fs\.lstat\s*\(\s*GUARD\b",
+                    before,
+                )
+                self.assertTrue(
+                    direct or delegated,
+                    f"{name}() opens GUARD without a no-follow preflight",
+                )
+
+    def test_guard_open_rejects_non_regular_and_multi_link_paths(self):
+        source = RPCD.read_text(encoding="utf-8")
+        proof_helpers = _verified_ucode_helpers(source)
+        self.assertTrue(
+            proof_helpers,
+            "GUARD proof must reject non-files and nlink != 1 before fs.open",
+        )
+        for name in proof_helpers:
+            body = _ucode_functions(source)[name]
+            self.assertRegex(body, r"\btype\s*!?=\s*['\"](?:file|dir)['\"]")
+            self.assertRegex(body, r"\b(?:nlink|links)\b")
+
+
+class ControllerRpcGuardContract(unittest.TestCase):
+    def test_controller_has_no_raw_rpcguard_append(self):
+        source = CONTROLLER.read_text(encoding="utf-8")
+        self.assertIn("RPCGUARD", source, "RPCGUARD path disappeared from controller")
+        raw = [
+            line.strip()
+            for line in source.splitlines()
+            if "RPCGUARD" in line and ">>" in line
+        ]
+        self.assertEqual(
+            raw,
+            [],
+            "RPCGUARD must be opened by a shared no-follow helper, never a raw shell append",
+        )
+
+    def test_controller_delegates_every_rpcguard_lock_site(self):
+        source = CONTROLLER.read_text(encoding="utf-8")
+        helpers = _verified_shell_helpers(source)
+        self.assertTrue(
+            helpers,
+            "controller needs a shared regular_artifact/no-follow lock helper",
+        )
+        lock_sites = (
+            "guarded_login",
+            "rpc_idle",
+            "publish_health",
+            "tick",
+            "queue_login",
+            "reconcile",
+        )
+        for name in lock_sites:
+            self.assertIn(name, source, f"RPCGUARD lock site {name} disappeared")
+        delegated = any(
+            re.search(rf"\b{re.escape(helper)}\s*\(", source)
+            for helper in helpers
+        )
+        self.assertTrue(
+            delegated,
+            "all RPCGUARD lock sites must delegate to the shared proof helper",
+        )
+
+
+@unittest.skipUnless(
+    os.environ.get("CDW_RPCGUARD_FIXTURE"),
+    "set CDW_RPCGUARD_FIXTURE to enable the optional hostile-path harness",
+)
+class NativeRpcGuardFixture(unittest.TestCase):
+    """Run an external fixture with the protocol: <kind> <sandbox>."""
+
+    def test_hostile_lock_artifacts_fail_without_external_mutation(self):
+        fixture = os.environ["CDW_RPCGUARD_FIXTURE"]
+        for kind in ("symlink", "hardlink", "fifo", "directory"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as temp:
+                sandbox = Path(temp)
+                sentinel = sandbox / "sentinel"
+                sentinel_bytes = b"external-rpcguard-sentinel\n"
+                sentinel.write_bytes(sentinel_bytes)
+                result = subprocess.run(
+                    [fixture, kind, str(sandbox)],
+                    capture_output=True,
+                    timeout=5,
+                    check=False,
+                )
+                self.assertNotEqual(
+                    result.returncode,
+                    0,
+                    f"hostile {kind} RPCGUARD request unexpectedly succeeded",
+                )
+                self.assertEqual(
+                    sentinel.read_bytes(),
+                    sentinel_bytes,
+                    f"hostile {kind} RPCGUARD changed external sentinel",
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()
