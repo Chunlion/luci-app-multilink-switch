@@ -119,8 +119,8 @@ class ControllerRunTempSafetyContract(unittest.TestCase):
         source = CONTROLLER.read_text(encoding="utf-8")
         prep = _shell_function(source, "prep")
 
-        self.assertRegex(prep, r"\[ -d \]\s+['\"]?\$RUN")
-        self.assertRegex(prep, r"\[ ! -L \]\s+['\"]?\$RUN")
+        self.assertRegex(prep, r"\[\s*-d\s+['\"]?\$RUN['\"]?\s*\]")
+        self.assertRegex(prep, r"\[\s*!\s+-L\s+['\"]?\$RUN['\"]?\s*\]")
         self.assertRegex(
             prep,
             r"(?:return\s+[1-9]|exit\s+[1-9}|\|\|\s*return)",
