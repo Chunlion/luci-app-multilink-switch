@@ -1,10 +1,10 @@
 .cdw {max-width:68rem}
-.cdw .cdw-block {padding:1rem 0;border-top:1px solid var(--border-color-medium, #8886)}
+.cdw .cdw-block {padding:1rem 0;border-top:1px solid var(--border-color-medium, currentColor)}
 .cdw .cdw-block h3 {margin:0 0 .75rem}
 .cdw .cdw-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:.8rem 1rem;margin:.75rem 0}
 .cdw .cdw-grid[hidden] {display:none!important}
 .cdw .cdw-stat,.cdw .cdw-field {display:flex;flex-direction:column;gap:.3rem;min-width:0}
-.cdw .cdw-stat {border-left:3px solid var(--primary-color, #668f8c);padding:.3rem .7rem}
+.cdw .cdw-stat {border-left:3px solid var(--primary-color, currentColor);padding:.3rem .7rem}
 .cdw .cdw-stat strong,.cdw .cdw-note,.cdw .cdw-msg {overflow-wrap:anywhere}
 .cdw .cdw-field select,.cdw .cdw-field input {box-sizing:border-box;width:100%;max-width:100%}
 .cdw .cdw-box {border:0;min-width:0;margin:0;padding:0}
