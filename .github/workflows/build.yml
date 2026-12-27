@@ -83,7 +83,7 @@ jobs:
             [ ! -f "$t" ] || { js_count=$((js_count+1)); node "$t"; }
           done
           echo "SCRIPT_TEST_SUMMARY shell=$shell_count javascript=$js_count"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v4.3.0 (Node24)
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (Node24)
         with:
           path: ~/.cache/campus-dualwan/
           key: immutable-sdk-${{ runner.os }}-${{ matrix.version }}-ramips-mt7621
