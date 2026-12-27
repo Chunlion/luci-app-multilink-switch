@@ -19,6 +19,8 @@ The build workflow pins `actions/checkout`, `actions/cache`, and `actions/upload
 
 测试集合会随每一轮新增用例变化，本文不硬编码旧 run ID 或测试数量；以目标提交对应的 Actions job summary 为准。默认测试使用虚构账号、接口、认证表单和隔离模拟服务，不连接真实校园网、F50 或 R3G。任何可选环境缺失都应按测试脚本明确标为 **skipped**，不能把跳过当成通过。
 
+`tests/test_watchdog_invariants.py` 另外登记四个尚未满足的安全契约：postcheck 漂移时禁止认证、直接禁用后启动必须恢复托管状态、USB `l3_device` 身份变化必须 fail-closed 且不保留旧 guard、以及同一代次的自有残留优先级规则必须能安全恢复。它们使用 `unittest.expectedFailure`，只记录当前 gap，不修改运行时代码。`UNIT_TEST_SUMMARY` 会同时输出 `expected_failures` 与 `unexpected_successes`；预期失败不算 CI 失败，但一旦运行时改动令契约意外通过，`unexpected_successes` 会使 CI 失败，提醒维护者把该用例审查后提升为普通通过测试。外部 1350 优先级规则的保护测试不是 expected failure，必须始终正常通过。
+
 ```sh
 python3 scripts/ci-test-summary.py
 ```
