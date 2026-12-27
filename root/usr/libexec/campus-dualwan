@@ -540,7 +540,10 @@ quarantine_mark() {
     local msg='接口身份发生变化，已进入隔离，请重新应用'
     printf '%s\n' "$msg" >"$RUN/identity_fault.tmp" &&
         mv -f "$RUN/identity_fault.tmp" "$RUN/identity_fault" || return 1
-    : >"$RUN/quarantine.tmp" && mv -f "$RUN/quarantine.tmp" "$RUN/quarantine" || return 1
+    if ! : >"$RUN/quarantine.tmp" || ! mv -f "$RUN/quarantine.tmp" "$RUN/quarantine"; then
+        identity_fault_mark '接口身份发生变化，保护状态未确认，请重新应用'
+        return 1
+    fi
     note "$msg"
     return 1
 }
