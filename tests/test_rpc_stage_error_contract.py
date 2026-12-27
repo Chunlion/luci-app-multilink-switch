@@ -91,7 +91,7 @@ class RpcStageErrorContract(unittest.TestCase):
         first_write = re.search(r"fs\.mkdir\(\s*STAGE", stage)
         self.assertIsNotNone(first_write, "stage must create STAGE")
         self.assertLess(call.start(), first_write.start())
-        guarded = stage[call.start() - 64 : first_write.start()]
+        guarded = stage[max(0, call.start() - 64) : first_write.start()]
         self.assertRegex(
             guarded,
             r"if\s*\(\s*!\s*cleanStage\s*\(\s*\)\s*\)"
