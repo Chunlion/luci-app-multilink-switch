@@ -8,6 +8,19 @@ const api = (method, params) => rpc.declare({
 });
 const getConfig = api('get'), getStatus = api('status');
 const applyConfig = api('apply', ['config', 'password_action', 'password', 'revision']), login = api('login');
+const STATUS_TIMEOUT_MS = 8000, ACTION_TIMEOUT_MS = 15000;
+function withTimeout(promise, timeoutMs) {
+	let timer;
+	const timeout = new Promise((resolve, reject) => {
+		timer = setTimeout(() => {
+			const error = new Error('request timeout');
+			error.code = 'timeout';
+			reject(error);
+		}, timeoutMs);
+	});
+	return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+function isTimeout(error) { return !!error && error.code === 'timeout'; }
 
 const modes = [
 	['campus', '只走校园网'], ['f50', '只走 F50'],
@@ -47,7 +60,7 @@ function block(title, ...children) {
 
 return view.extend({
 	load() {
-		return Promise.all([L.hasViewPermission() === true ? getConfig().catch(() => null) : null, getStatus().catch(() => null)]);
+		return Promise.all([L.hasViewPermission() === true ? withTimeout(getConfig(), STATUS_TIMEOUT_MS).catch(() => null) : null, withTimeout(getStatus(), STATUS_TIMEOUT_MS).catch(() => null)]);
 	},
 	handleSaveApply: null, handleSave: null, handleReset: null,
 
@@ -64,6 +77,8 @@ return view.extend({
 			el('h1', {}, '校园网与 F50'),
 			el('p', {}, '设备始终连同一个 Wi-Fi。这里切换的是上网出口，不会修改 Wi-Fi 名称和密码。'));
 		const statusLine = el('p', {class:'cdw-note', role:'status', 'aria-live':'polite', 'aria-atomic':'true'});
+		const statusText = el('span', {}), statusMeta = el('small', {'aria-hidden':'true'});
+		statusLine.appendChild(statusText); statusLine.appendChild(statusMeta);
 		const note = el('p', {id:'cdw-message', role:'status', 'aria-live':'polite', 'aria-atomic':'true', tabindex:'-1', class:'cdw-msg'});
 		const dirtyBanner = el('div', {id:'cdw-dirty-banner', class:'cdw-dirty', role:'status', 'aria-live':'polite', 'aria-atomic':'true', hidden:'true'},
 			'有未保存的更改。请保存并应用，或撤销编辑后再离开此页面。');
@@ -74,36 +89,65 @@ return view.extend({
 			(k === 'campus' || k === 'f50' ? links : grid).appendChild(el('div', {class:'cdw-stat'}, el('small', {}, label), states[k]));
 		}
 		const refreshButton = el('button',{class:'cbi-button cbi-button-neutral',type:'button'},'刷新状态');
+		let lastStatusText = '';
+		function announceStatus(message) {
+			if (message !== lastStatusText) {
+				statusText.textContent = message;
+				lastStatusText = message;
+			}
+		}
 		function show(s) {
 			const failed = !s || s.ok === false || typeof s.v4 !== 'string' || typeof s.v6 !== 'string';
-			statusLine.setAttribute('role', failed ? 'alert' : 'status');
-			statusLine.setAttribute('aria-live', failed ? 'assertive' : 'polite');
+			statusLine.setAttribute('role', 'status');
+			statusLine.setAttribute('aria-live', 'polite');
 			if (failed) {
-				statusLine.textContent = s && s.error ? '状态读取失败：' + s.error + '（不代表线路断网）' : '状态读取失败，不代表线路断网。';
+				announceStatus(s && s.error ? '状态读取失败：' + s.error + '（不代表线路断网）' : '状态读取失败，不代表线路断网。');
+				statusMeta.textContent = '';
 				Object.values(states).forEach(n => { n.textContent = '未知'; });
 				return;
 			}
 			Object.keys(states).forEach(k => { states[k].textContent = typeof s[k] === 'string' && s[k] || '未知'; });
-			statusLine.textContent = [s.detail,s.checked && '校园网检测 ' + s.checked,s.updated && '状态刷新 ' + s.updated]
-				.filter(v => typeof v === 'string' && v).join(' · ') || '已读取状态；实际单连接出口请以线路诊断为准。';
+			announceStatus(typeof s.detail === 'string' && s.detail || '已读取状态；实际单连接出口请以线路诊断为准。');
+			statusMeta.textContent = [s.checked && ' · 校园网检测 ' + s.checked,s.updated && ' · 状态刷新 ' + s.updated]
+				.filter(v => typeof v === 'string' && v).join('');
 		}
-		let refreshPending = false, pendingRefresh = null;
+		let refreshPending = false, pendingRefresh = null, needsRefresh = false;
 		function refresh(force) {
-			if ((!force && busy) || (typeof document !== 'undefined' && document.hidden)) return Promise.resolve();
-			if (refreshPending) return force ? pendingRefresh.then(() => refresh(true)) : Promise.resolve();
+			if (typeof document !== 'undefined' && document.hidden) {
+				needsRefresh = true;
+				return Promise.resolve();
+			}
+			if (!force && busy) return Promise.resolve();
+			if (refreshPending) {
+				needsRefresh = true;
+				return pendingRefresh || Promise.resolve();
+			}
+			needsRefresh = false;
 			const n = ++revision;
 			refreshPending = true;
 			refreshButton.disabled = true;
-			const request = getStatus().then(s => { if (n === revision) show(s); })
+			const request = withTimeout(getStatus(), STATUS_TIMEOUT_MS).then(s => { if (n === revision) show(s); })
 				.catch(() => { if (n === revision) show(null); })
 				.finally(() => {
 					refreshPending = false;
 					pendingRefresh = null;
 					if (n === revision) refreshButton.disabled = false;
+					if (needsRefresh && !busy && !(typeof document !== 'undefined' && document.hidden)) {
+						needsRefresh = false;
+						refresh(true);
+					}
 				});
 			pendingRefresh = request;
 			return request;
 		}
+		const refreshWhenVisible = () => {
+			if (!document.hidden && needsRefresh && !refreshPending && !busy) {
+				needsRefresh = false;
+				refresh(true);
+			}
+		};
+		document.addEventListener('visibilitychange', refreshWhenVisible);
+		window.addEventListener('focus', refreshWhenVisible);
 		refreshButton.addEventListener('click', () => refresh());
 		show(data[1]);
 		root.appendChild(block('当前状态', grid, links,
@@ -160,6 +204,32 @@ return view.extend({
 			note.setAttribute('aria-live', failed ? 'assertive' : 'polite');
 			if (failed) note.focus();
 		}
+		function setValidity(n, message, custom) {
+			if (custom !== false) n.setCustomValidity(message || '');
+			n.setAttribute('aria-invalid', message ? 'true' : 'false');
+			const id = n.id + '-error';
+			let error = document.getElementById(id);
+			if (message) {
+				if (!error) {
+					error = el('small', {id:id, class:'cdw-error', role:'status', 'aria-live':'polite'});
+					n.parentNode.appendChild(error);
+				}
+				error.textContent = message;
+				const described = (n.getAttribute('aria-describedby') || '').split(/\\s+/).filter(Boolean).filter(v => v !== id);
+				described.push(id); n.setAttribute('aria-describedby', described.join(' '));
+			} else {
+				if (error) error.remove();
+				const described = (n.getAttribute('aria-describedby') || '').split(/\\s+/).filter(Boolean).filter(v => v && v !== id);
+				n.setAttribute('aria-describedby', described.join(' '));
+			}
+		}
+		function focusInvalid(form) {
+			const invalid = form.querySelector(':invalid');
+			if (!invalid) return true;
+			setValidity(invalid, invalid.validationMessage || '请修正此字段。', false);
+			invalid.focus();
+			return false;
+		}
 		const wants6 = role => {
 			const mode = controls.mode6.value;
 			return mode !== 'disabled' && (mode === role || (mode !== 'campus' && mode !== 'f50'));
@@ -198,13 +268,13 @@ return view.extend({
 			const cfg = readForm();
 			dirty = forget.checked || !!pw.value || Object.keys(cfg).some(k => cfg[k] !== c[k]);
 			const changedTarget = ['username','campus_iface','portal_ip'].some(k => cfg[k] !== c[k]);
-			pw.setCustomValidity(c.has_password && changedTarget && !forget.checked && !pw.value ?
+			setValidity(pw, c.has_password && changedTarget && !forget.checked && !pw.value ?
 				'更换账号、校园网接口或认证地址后，请重新输入密码或清除已保存的密码。' : '');
-			controls.f50_iface.setCustomValidity(enabled && cfg.f50_iface && cfg.f50_iface === cfg.campus_iface ?
+			setValidity(controls.f50_iface, enabled && cfg.f50_iface && cfg.f50_iface === cfg.campus_iface ?
 				'校园网与 F50 不能共用同一个接口。' : '');
 			const used = [cfg.campus_iface, cfg.f50_iface];
 			for (const v6 of [controls.campus_v6,controls.f50_v6]) {
-				v6.setCustomValidity(enabled && !v6.disabled && v6.value && used.includes(v6.value) ?
+				setValidity(v6, enabled && !v6.disabled && v6.value && used.includes(v6.value) ?
 					'每条启用的 IPv4 和 IPv6 上联都需要独立的逻辑接口。' : '');
 				if (!v6.disabled) used.push(v6.value);
 			}
@@ -229,24 +299,35 @@ return view.extend({
 		loginButton.addEventListener('click', async () => {
 			if (ro || busy || loginButton.disabled) return;
 			busy = true; loginButton.textContent = '认证请求中…'; sync();
-			try { const res = await login(); notify(res.message || '请查看认证状态。', !res.ok); await refresh(true); }
-			catch (_) { notify('未收到认证请求的结果，请先核对状态。', true); }
-			finally { loginButton.textContent = '立即检查并认证'; busy = false; sync(); }
+			try {
+				const res = await withTimeout(login(), ACTION_TIMEOUT_MS);
+				notify(res.message || '请查看认证状态。', !res.ok);
+				busy = false; sync(); await refresh(true);
+			} catch (error) {
+				if (isTimeout(error))
+					notify('认证请求超时，结果未知。请刷新状态，不要立即重复认证。', true);
+				else notify('未收到认证请求的结果，请先核对状态。', true);
+			} finally { loginButton.textContent = '立即检查并认证'; busy = false; sync(); }
 		});
 		form.addEventListener('submit', async e => {
 			e.preventDefault(); if (busy || ro || save.disabled) return;
+			if (!focusInvalid(form)) return;
 			const cfg = readForm();
 			const action = forget.checked ? 'clear' : pw.value ? 'set' : 'keep';
 			busy = true; sync();
 			try {
-				const res = await applyConfig(cfg, action, pw.value, savedRevision);
+				const res = await withTimeout(applyConfig(cfg, action, pw.value, savedRevision), ACTION_TIMEOUT_MS);
 				if (res && typeof res.revision === 'string') savedRevision = res.revision;
 				if (!res || !res.ok) { notify((res && res.message) || '保存失败，未确认应用。',true); return; }
 				if (action !== 'keep') c.has_password = action === 'set';
 				Object.assign(c,cfg); pw.value = ''; forget.checked = false; dirty = false;
 				pw.placeholder = c.has_password ? '已保存；留空不修改' : '未设置';
-				notify(res.message || '已应用。',false); await refresh(true);
-			} catch (_) { notify('未收到路由器确认；请刷新页面，核对已保存的设置后再试。', true); }
+				notify(res.message || '已应用。',false); busy = false; sync(); await refresh(true);
+			} catch (error) {
+				if (isTimeout(error))
+					notify('保存并应用请求超时，结果未知。请刷新状态，确认设置是否已应用后再试。', true);
+				else notify('未收到路由器确认；请刷新页面，核对已保存的设置后再试。', true);
+			}
 			finally { busy = false; sync(); }
 		});
 		sync();
