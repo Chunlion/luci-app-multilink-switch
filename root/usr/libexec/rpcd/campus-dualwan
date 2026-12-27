@@ -207,7 +207,7 @@ function apply(req) {
 	let reason=check(v,action,pw); if (reason) return fail(reason);
 	// A kernel advisory lock is released even when rpcd times out. The
 	// marker tells the auth loop to avoid reading not-yet-accepted settings.
-	let guard=fs.open(GUARD,'ae',0600);
+	let guard=guardOpen('ae');
 	if (!guard || !guard.lock('xn')) return fail('另一个设置请求正在处理，请稍后再试。');
 	let result, candidate, swapped=false;
 	try {
