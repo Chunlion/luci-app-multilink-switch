@@ -39,12 +39,17 @@ class ReleaseContract(unittest.TestCase):
         draft = re.search(r"(?ms)^  draft-release:\n(.*?)(?=^\S|\Z)", self.workflow)
         self.assertIsNotNone(draft)
         self.assertIn("permissions:\n      contents: write", draft.group(1))
-        for job in ("prepare", "packages", "bundle"):
+        for job in ("packages", "bundle"):
             block = re.search(
                 rf"(?ms)^  {job}:\n(.*?)(?=^  [A-Za-z]|\Z)", self.workflow
             )
             self.assertIsNotNone(block, job)
             self.assertIn("contents: read", block.group(1))
+        prepare = re.search(
+            r"(?ms)^  prepare:\n(.*?)(?=^  [A-Za-z]|\Z)", self.workflow
+        )
+        self.assertIsNotNone(prepare)
+        self.assertNotIn("contents: write", prepare.group(1))
 
     def test_both_sdk_builds_and_integrity_checks_are_pinned(self):
         for version in ("24.10.7", "25.12.2"):
