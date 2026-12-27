@@ -2,7 +2,7 @@
 """Run repository unittest suites and emit an honest CI summary.
 
 The default unittest output is useful for failures but does not make the
-pass/skip split easy to audit.  Keep discovery and execution in one place so
+pass/skip split easy to audit. Keep discovery and execution in one place so
 the summary always reflects the tests present in this checkout.
 """
 from __future__ import annotations
@@ -30,8 +30,41 @@ def capability_for(reason: str) -> str | None:
     return None
 
 
+class LocalTestLoader(unittest.TestLoader):
+    """Discover each test module without re-running imported TestCase classes.
+
+    unittest.TestLoader.loadTestsFromModule walks every attribute in a module.
+    An imported TestCase therefore looks like a local test class and gets
+    collected again. Filter the resulting suite by the owning module, while
+    preserving function tests and discovery/import failure sentinels.
+    """
+
+    def loadTestsFromModule(self, module, pattern=None):
+        # Python 3.11/3.12 expose no pattern parameter on the parent method.
+        suite = super().loadTestsFromModule(module)
+        return self._local_suite(suite, module.__name__)
+
+    def _local_suite(self, suite, module_name):
+        tests = []
+        for test in suite:
+            if isinstance(test, unittest.TestSuite):
+                child = self._local_suite(test, module_name)
+                if child.countTestCases():
+                    tests.append(child)
+                continue
+            owner = test.__class__
+            if (
+                owner is unittest.FunctionTestCase
+                or owner.__name__ == "_FailedTest"
+                or getattr(owner, "__module__", None) == module_name
+            ):
+                tests.append(test)
+        return self.suiteClass(tests)
+
+
 def run_pattern(pattern: str) -> unittest.TestResult:
-    suite = unittest.defaultTestLoader.discover("tests", pattern=pattern)
+    loader = LocalTestLoader()
+    suite = loader.discover("tests", pattern=pattern)
     return unittest.TextTestRunner(verbosity=1).run(suite)
 
 
@@ -63,6 +96,7 @@ def count(result: unittest.TestResult) -> dict[str, int]:
 def main() -> int:
     totals = Counter()
     results: list[tuple[str, unittest.TestResult]] = []
+    empty_patterns: list[str] = []
     for pattern in PATTERNS:
         result = run_pattern(pattern)
         results.append((pattern, result))
@@ -73,6 +107,9 @@ def main() -> int:
             + " ".join(f"{name}={value}" for name, value in values.items())
             + f" pattern={pattern}"
         )
+        if result.testsRun == 0:
+            empty_patterns.append(pattern)
+            print(f"UNIT_TEST_SUITE_ERROR pattern={pattern} reason=no-tests-collected")
 
     optional_skips = Counter()
     for pattern, result in results:
@@ -111,7 +148,8 @@ def main() -> int:
         print("UNIT_TEST_OPTIONAL_CAPABILITIES status=none_skipped")
 
     return int(
-        any(
+        bool(empty_patterns)
+        or any(
             getattr(result, "failures", ())
             or getattr(result, "errors", ())
             or getattr(result, "unexpectedSuccesses", ())
