@@ -106,6 +106,8 @@ if (t('unknown') !== 'unknown') process.exit(3);
         self.assertIn("'aria-invalid'", view)
         self.assertIn('focusInvalid(form)', view)
         self.assertIn("statusLine.setAttribute('role', 'status')", view)
+        self.assertIn("statusMeta = el('small', {'class':'cdw-status-meta'})", view)
+        self.assertNotIn("statusMeta = el('small', {'aria-hidden':'true'})", view)
         self.assertIn('IPv4 已安装策略', view)
         self.assertIn('校园网 IPv4 健康', view)
         self.assertIn("setAttribute('role', failed ? 'alert'", view)
