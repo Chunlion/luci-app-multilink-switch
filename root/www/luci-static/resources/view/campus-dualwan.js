@@ -87,18 +87,22 @@ return view.extend({
 			statusLine.textContent = [s.detail,s.checked && '校园网检测 ' + s.checked,s.updated && '状态刷新 ' + s.updated]
 				.filter(v => typeof v === 'string' && v).join(' · ') || '已读取状态；实际单连接出口请以线路诊断为准。';
 		}
-		let refreshPending = false;
+		let refreshPending = false, pendingRefresh = null;
 		function refresh(force) {
-			if ((!force && busy) || refreshPending || (typeof document !== 'undefined' && document.hidden)) return Promise.resolve();
+			if ((!force && busy) || (typeof document !== 'undefined' && document.hidden)) return Promise.resolve();
+			if (refreshPending) return force ? pendingRefresh.then(() => refresh(true)) : Promise.resolve();
 			const n = ++revision;
 			refreshPending = true;
 			refreshButton.disabled = true;
-			return getStatus().then(s => { if (n === revision) show(s); })
+			const request = getStatus().then(s => { if (n === revision) show(s); })
 				.catch(() => { if (n === revision) show(null); })
 				.finally(() => {
 					refreshPending = false;
+					pendingRefresh = null;
 					if (n === revision) refreshButton.disabled = false;
 				});
+			pendingRefresh = request;
+			return request;
 		}
 		refreshButton.addEventListener('click', () => refresh());
 		show(data[1]);
