@@ -82,7 +82,24 @@ jobs:
       - name: Verify checkout is the resolved tag commit
         env:
           EXPECTED_COMMIT: ${{ needs.prepare.outputs.commit }}
-        run: test "$(git rev-parse HEAD)" = "${EXPECTED_COMMIT}"
+          EXPECTED_TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          test "${EXPECTED_TAG}" = "v0.1.0-r3"
+          test "$(git rev-parse HEAD)" = "${EXPECTED_COMMIT}"
+      - name: Assert v0.1.0-r3 package metadata
+        run: |
+          set -euo pipefail
+          pkg_version="$(sed -n 's/^PKG_VERSION[[:space:]]*:=//p' Makefile | tr -d '[:space:]' | head -n1)"
+          pkg_release="$(sed -n 's/^PKG_RELEASE[[:space:]]*:=//p' Makefile | tr -d '[:space:]' | head -n1)"
+          test "${pkg_version}" = "0.1.0" || {
+            echo "Expected PKG_VERSION=0.1.0 for v0.1.0-r3, got ${pkg_version:-<empty>}" >&2
+            exit 1
+          }
+          test "${pkg_release}" = "3" || {
+            echo "Expected PKG_RELEASE=3 for v0.1.0-r3, got ${pkg_release:-<empty>}" >&2
+            exit 1
+          }
       - name: Build and validate package
         env:
           EXPECTED_COMMIT: ${{ needs.prepare.outputs.commit }}
