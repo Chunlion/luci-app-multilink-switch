@@ -51,7 +51,7 @@ def makefile_values(path: pathlib.Path) -> Mapping[str, str]:
     text = path.read_text(encoding="utf-8")
     result: dict[str, str] = {}
     for key in ("PKG_NAME", "PKG_VERSION", "PKG_RELEASE"):
-        match = re.search(rf"(?m)^{key}:=([^\\r\\n]+)$", text)
+        match = re.search(rf"(?m)^{key}:=([^\r\n]+)$", text)
         if not match or not match.group(1).strip():
             raise AssertionError(f"{path}: missing {key}")
         result[key] = match.group(1).strip()
