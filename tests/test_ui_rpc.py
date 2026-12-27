@@ -44,6 +44,14 @@ class ViewContract(unittest.TestCase):
         self.assertIsNotNone(helper)
         self.assertIn("t('设置读取超时，请刷新重试。')", view)
         self.assertIn("t('状态读取失败，不代表线路断网。')", view)
+        for copy in (
+            '校园网与 F50', '只走校园网', '只走 F50',
+            '校园网优先，断网切 F50', 'F50 优先，断网切校园网',
+            '按权重均衡分配新连接', '双线路管理设置', '出口策略',
+            '线路接口', '校园网认证', '立即检查并认证', '撤销编辑',
+            '保存并应用', '清除已保存的密码',
+        ):
+            self.assertIn(f"t('{copy}')", view)
         node = shutil.which('node')
         if not node:
             self.skipTest('node unavailable for executable translation contract')
