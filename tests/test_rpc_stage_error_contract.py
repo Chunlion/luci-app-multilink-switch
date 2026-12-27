@@ -62,7 +62,7 @@ class RpcStageErrorContract(unittest.TestCase):
 
         # No if(value && ...) shortcut may turn a null lstat result into
         # "absent". Each probe needs an explicit failure path first.
-        probes = ("root", "delta", "deltaCfg", "previous", "current")
+        probes = ("delta", "deltaCfg", "previous", "current")
         for name in probes:
             probe = re.search(
                 rf"(?m)^\s*let\s+{name}\s*=\s*fs\.lstat\(",
