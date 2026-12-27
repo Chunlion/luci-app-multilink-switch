@@ -2,6 +2,9 @@ name: Test and build
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
+concurrency:
+  group: campus-dualwan-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   packages:
     runs-on: ubuntu-24.04
@@ -14,7 +17,40 @@ jobs:
       - name: Install SDK prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential gawk git libncurses-dev rsync unzip zstd gettext file python3
+          sudo apt-get install -y build-essential gawk git libncurses-dev rsync unzip zstd gettext file python3 nodejs
+      - name: Check shell, ucode, and JavaScript syntax
+        run: |
+          while IFS= read -r -d '' file; do bash -n "$file"; done < <(find root scripts tests -type f -name '*.sh' -print0)
+          # These deployed entry points intentionally have no extension. Keep this
+          # list explicit so a release directory cannot silently replace a file.
+          shell_files=(
+            root/etc/init.d/campus-dualwan
+            root/usr/libexec/campus-dualwan
+            root/usr/libexec/campus-dualwan-auth
+          )
+          for file in "${shell_files[@]}"; do
+            test -f "$file"
+            shebang=$(head -n 1 "$file")
+            case "$shebang" in
+              '#!'*'/sh'*|'#!'*'/bash'*) bash -n "$file" ;;
+              *) echo "unexpected shell shebang in $file: $shebang" >&2; exit 1 ;;
+            esac
+          done
+          ucode_file=root/usr/libexec/rpcd/campus-dualwan
+          test -f "$ucode_file"
+          if command -v ucode >/dev/null 2>&1; then
+            ucode_output=$(mktemp)
+            trap 'rm -f "$ucode_output"' EXIT
+            ucode -c -o "$ucode_output" "$ucode_file"
+          else
+            echo "ucode syntax check skipped: target ucode is not available on this ubuntu runner"
+          fi
+          while IFS= read -r -d '' file; do node --check "$file"; done < <(find root scripts tests -type f -name '*.js' -print0)
+      - name: Run optional R3G MIPS RPC smoke
+        env:
+          CDW_R3G_ROOTFS: ${{ vars.CDW_R3G_ROOTFS }}
+          CDW_STATIC_QEMU_MIPSEL: ${{ vars.CDW_STATIC_QEMU_MIPSEL }}
+        run: tests/r3g_rpc_smoke.sh
       - name: Run unit tests
         run: |
           python3 -m unittest discover -s tests -p 'test_*.py'
