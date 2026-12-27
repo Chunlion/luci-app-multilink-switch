@@ -4,7 +4,6 @@ These tests deliberately fail one mocked operation, then verify that the
 public CLI either restores the exact previous transaction or leaves an
 explicitly owned backup for a later retry. No router services are touched.
 """
-import pathlib
 import unittest
 
 import test_core
@@ -33,6 +32,7 @@ class FaultInjection(test_core.Core):
         self.assertFalse((self.t / "state.new").exists())
 
     def changing_apply(self):
+        self.original_stock = self.stock.read_bytes()
         self.cli("apply")
         previous_config = self.stock.read_bytes()
         previous_guard = (self.t / "nft").read_bytes()
@@ -101,7 +101,7 @@ esac
         # allowed to complete and stop must restore the original stock file.
         self.cli("apply")
         self.cli("stop")
-        self.assertEqual(self.stock.read_bytes(), test_core.Core.stock.read_bytes())
+        self.assertEqual(self.stock.read_bytes(), self.original_stock)
         self.assertFalse((self.t / "state").exists())
 
     def test_mwan_start_failure_rolls_back_and_retry_is_clean(self):
