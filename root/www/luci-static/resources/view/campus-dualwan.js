@@ -79,10 +79,18 @@ return view.extend({
 		const c = ro ? {} : loaded.config, names = ro ? [] : loaded.interfaces.filter(s => typeof s === 'string');
 		const controls = {}, states = {};
 		let busy = false, actionInFlight = false, dirty = false, revision = 0, savedRevision = loaded && loaded.revision;
+		const onboarding = el('details', {class:'cdw-onboarding'},
+			el('summary', {}, '首次启用前检查'),
+			el('ul', {},
+				el('li', {}, '请保持从 LAN/Wi-Fi 管理路由器，首次不要走待切换的 WAN。'),
+				el('li', {}, '在“网络 → 接口”确认校园网与 F50 是两条不同的逻辑上联，且不要选择 LAN。'),
+				el('li', {}, '先启用单线路并确认状态，再切换到主备或均衡。'),
+				el('li', {}, 'IPv6 双线需事先具备 NAT66 和各自默认路由，插件不会代开。')));
 		const root = el('div', {class:'cdw'},
 			el('link', {rel:'stylesheet', href:L.resource('view/campus-dualwan.css')}),
 			el('h1', {}, '校园网与 F50'),
-			el('p', {}, '设备始终连同一个 Wi-Fi。这里切换的是上网出口，不会修改 Wi-Fi 名称和密码。'));
+			el('p', {}, '设备始终连同一个 Wi-Fi。这里切换的是上网出口，不会修改 Wi-Fi 名称和密码。'),
+			onboarding);
 		const statusLine = el('p', {class:'cdw-note', role:'status', 'aria-live':'polite', 'aria-atomic':'true'});
 		const statusText = el('span', {}), statusMeta = el('small', {'class':'cdw-status-meta'});
 		statusLine.appendChild(statusText); statusLine.appendChild(statusMeta);
