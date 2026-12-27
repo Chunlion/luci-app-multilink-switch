@@ -238,6 +238,20 @@ class WatchdogCharacterization(test_core.Core):
         self.assertIn("# active br-lan wan eth9", restored)
         self.assertNotIn("cdw_quarantine", restored)
 
+    def test_disabled_tick_does_not_quarantine_or_touch_guard(self):
+        self.change(mode4="campus")
+        self.cli("apply")
+        before = (self.t / "nft").read_bytes()
+        self.replace_uci_f50_device("eth9")
+        self.change(enabled="0")
+
+        self.cli("tick")
+
+        self.assertEqual((self.t / "nft").read_bytes(), before)
+        self.assertFalse((self.t / "run/identity_fault").exists())
+        self.assertFalse((self.t / "run/quarantine").exists())
+        self.assertNotIn("auth check campus", (self.t / "log").read_text())
+
     def test_usb_identity_change_preserves_foreign_table(self):
         self.change(mode4="campus")
         self.cli("apply")
