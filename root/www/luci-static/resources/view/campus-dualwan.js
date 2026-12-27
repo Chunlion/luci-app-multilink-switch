@@ -100,7 +100,7 @@ return view.extend({
 					if (n === revision) refreshButton.disabled = false;
 				});
 		}
-		refreshButton.addEventListener('click', refresh);
+		refreshButton.addEventListener('click', () => refresh());
 		show(data[1]);
 		root.appendChild(block('当前状态', grid, links,
 			el('p',{class:'cdw-note', role:'note'},'策略卡表示已安装的出口规则；健康卡和认证卡表示当前探测状态，两者不等同于单个连接的实际出口。'),
