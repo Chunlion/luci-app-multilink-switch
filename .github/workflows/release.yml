@@ -90,8 +90,8 @@ jobs:
       - name: Assert v0.1.0-r3 package metadata
         run: |
           set -euo pipefail
-          pkg_version="$(sed -n 's/^PKG_VERSION[[:space:]]*:=\([[:space:]]*\).*$/\1/p' Makefile | tr -d '[:space:]')"
-          pkg_release="$(sed -n 's/^PKG_RELEASE[[:space:]]*:=\([[:space:]]*\).*$/\1/p' Makefile | tr -d '[:space:]')"
+          pkg_version="$(sed -n 's/^PKG_VERSION[[:space:]]*:=//p' Makefile | tr -d '[:space:]' | head -n1)"
+          pkg_release="$(sed -n 's/^PKG_RELEASE[[:space:]]*:=//p' Makefile | tr -d '[:space:]' | head -n1)"
           test "${pkg_version}" = "0.1.0" || {
             echo "Expected PKG_VERSION=0.1.0 for v0.1.0-r3, got ${pkg_version:-<empty>}" >&2
             exit 1
