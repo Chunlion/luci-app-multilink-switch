@@ -19,7 +19,7 @@ class BuildWorkflowContract(unittest.TestCase):
     def test_build_actions_are_pinned_to_verified_node24_commits(self):
         expected_counts = {
             "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)": 2,
-            "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v4.3.0 (Node24)": 1,
+            "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (Node24)": 1,
             "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)": 2,
         }
         for action, count in expected_counts.items():
