@@ -44,7 +44,7 @@ class LockPathContract(unittest.TestCase):
         guard = code[lock_stat:rmdir + len("fs.rmdir(LOCK)")]
         self.assertRegex(
             guard,
-            r"\.type\s*(!=|!==)\s*['"]dir['"]",
+            r"""\.type\s*(!=|!==)\s*[\'"]dir[\'"]""",
             "LOCK lstat must reject non-directory entries before cleanup",
         )
 
