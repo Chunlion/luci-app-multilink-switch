@@ -111,8 +111,7 @@ class WatchdogCharacterization(test_core.Core):
         self.assertIn("规则异常", self.cli("status").stdout)
         self.assertEqual(
             (self.t / "run/auth").read_text(),
-            "配置、接口或保护规则有变，请检查后重新应用
-",
+            "配置、接口或保护规则有变，请检查后重新应用\\n",
         )
 
     def test_boot_rejects_stale_owned_rules_after_mwan_stop(self):
