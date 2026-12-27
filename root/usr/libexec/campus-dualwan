@@ -421,7 +421,7 @@ apply_locked() {
     if [ "$first" = 0 ] && [ "$was" = 1 ] && unchanged "$RUN/candidate" && postcheck; then
         start_monitor "$source" || { bad '无法启动线路检测服务'; return 1; }
         guard_set "$RUN/active.guard" || { bad '防火墙保护规则未安装'; return 1; }
-        rm -f "$RUN/identity_fault"
+        rm -f "$RUN/identity_fault" "$RUN/quarantine"
         note '已应用；仅管理 LAN 转发的新连接'
         return 0
     fi
@@ -441,10 +441,10 @@ apply_locked() {
             guard_set "$RUN/active.guard" || err='应用检查失败'
     fi
     if [ -z "$err" ]; then
-        rm -f "$RUN/identity_fault"
         start_monitor "$source" || err='无法启动线路检测服务'
     fi
     if [ -z "$err" ]; then mv "$STATE/next.sha" "$STATE/installed.sha" || err='无法写入托管状态'; fi
+    if [ -z "$err" ]; then rm -f "$RUN/identity_fault" "$RUN/quarantine"; fi
     if [ -n "$err" ]; then
         if rollback "$old" "$was"; then
             [ "$first" = 0 ] || clean_state
@@ -469,7 +469,7 @@ restore_locked() {
        unchanged "$RUN/before" && putconfig "$STATE/original" &&
        { [ "$(cat "$STATE/was_running")" != 1 ] || "$MW" start >/dev/null 2>&1; } &&
        unchanged "$STATE/original" && : >"$RUN/empty" && guard_set "$RUN/empty"; then
-        rm -f "$RUN/identity_fault"
+        rm -f "$RUN/identity_fault" "$RUN/quarantine"
         clean_state && note '已恢复启用前的 mwan3 配置'
         return 0
     fi
@@ -528,10 +528,15 @@ publish_health() (
     ACTION=$action INTERFACE=$c4 DEVICE=$dev sh "$HOOK" >/dev/null 2>&1
 ) 8>>"$RPCGUARD"
 identity_fault_mark() {
-    local msg='接口身份发生变化，已进入隔离，请重新应用'
+    local msg=${1-'接口身份发生变化，保护状态未确认，请重新应用'}
     printf '%s\n' "$msg" >"$RUN/identity_fault.tmp" &&
         mv -f "$RUN/identity_fault.tmp" "$RUN/identity_fault"
     note "$msg"
+    return 1
+}
+quarantine_mark() {
+    identity_fault_mark '接口身份发生变化，已进入隔离，请重新应用'
+    : >"$RUN/quarantine.tmp" && mv -f "$RUN/quarantine.tmp" "$RUN/quarantine"
     return 1
 }
 quarantine_file() {
@@ -584,10 +589,16 @@ quarantine_identity() {
     fi
     mv -f "$RUN/guard.live.new" "$RUN/guard.live"
     rm -f "$RUN/quarantine.batch"
-    identity_fault_mark
+    quarantine_mark
+}
+guard_identity_matches() {
+    local ld cd4 fd4
+    ld=$(l3 lan); cd4=$(device "$c4"); fd4=$(device "$f4")
+    devname "$ld" && devname "$cd4" && devname "$fd4" &&
+        grep -Fxq "# active $ld $cd4 $fd4" "$RUN/guard"
 }
 refresh_guard() {
-    local ld cd4 fd4
+    local ld
     # Renew only the private gateway exception on DHCP/USB changes. Do not
     # silently move forwarding rules or credentials onto another device.
     ld=$(l3 lan)
@@ -595,9 +606,7 @@ refresh_guard() {
         identity_fault_mark
         return 1
     fi
-    cd4=$(device "$c4"); fd4=$(device "$f4")
-    if ! devname "$cd4" || ! devname "$fd4" ||
-       ! grep -Fxq "# active $ld $cd4 $fd4" "$RUN/guard"; then
+    if ! guard_identity_matches; then
         quarantine_identity "$ld"
         return 1
     fi
@@ -687,9 +696,18 @@ status_json() {
     detail=$(cat "$RUN/detail" 2>/dev/null)
     if [ "$enabled" = 1 ]; then
         if [ -e "$RUN/identity_fault" ]; then
-            v4='接口身份异常，已隔离'; v6=$v4
-            a='接口身份已变化，已隔离，请重新应用'
+            if [ -e "$RUN/quarantine" ]; then
+                v4='接口身份异常，已隔离'; v6=$v4
+                a='接口身份已变化，已隔离，请重新应用'
+            else
+                v4='接口身份异常，保护状态未确认'; v6=$v4
+                a='接口身份变化，保护状态未确认，请重新应用'
+            fi
             detail=$(cat "$RUN/identity_fault" 2>/dev/null)
+        elif ! guard_identity_matches; then
+            v4='接口身份异常，请重新应用'; v6=$v4
+            a='接口身份已变化，请重新应用'
+            detail='检测到接口身份变化，尚未重新应用'
         elif owns_config && "$MW" running >/dev/null 2>&1 &&
              guard_owned && postcheck; then
             managed=1
