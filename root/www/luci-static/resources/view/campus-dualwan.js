@@ -113,7 +113,7 @@ return view.extend({
 				Object.values(states).forEach(n => { n.textContent = t('未知'); });
 				return;
 			}
-			Object.keys(states).forEach(k => { states[k].textContent = typeof s[k] === 'string' && s[k] || '未知'; });
+			Object.keys(states).forEach(k => { states[k].textContent = typeof s[k] === 'string' && s[k] || t('未知'); });
 			announceStatus(typeof s.detail === 'string' && s.detail || t('已读取状态；实际单连接出口请以线路诊断为准。'));
 			statusMeta.textContent = [s.checked && t(' · 校园网检测 ') + s.checked,s.updated && t(' · 状态刷新 ') + s.updated]
 				.filter(v => typeof v === 'string' && v).join('');
