@@ -86,18 +86,24 @@ class PutconfigContract(unittest.TestCase):
             "the fixed staging file must use private no-follow creation",
         )
 
-    def test_putconfig_rejects_non_regular_fixed_stage_before_publish(self):
+    def test_putconfig_validates_stage_before_publish(self):
         source = SCRIPT.read_text(encoding="utf-8")
         body = _shell_function(source, "putconfig")
         tokens = shlex.split(body, comments=False, posix=True)
         helpers = {"private_copy", "private_write", "safe_replace", "safe_remove"}
-        helper_positions = [i for i, token in enumerate(tokens) if token in helpers]
-        self.assertTrue(helper_positions, "putconfig must delegate path validation")
+        private_positions = [
+            i for i, token in enumerate(tokens)
+            if token in {"private_copy", "private_write", "safe_remove"}
+        ]
+        publish_positions = [i for i, token in enumerate(tokens) if token == "safe_replace"]
+        self.assertTrue(private_positions, "putconfig must delegate stage validation")
+        self.assertTrue(publish_positions, "putconfig must delegate safe publication")
         self.assertLess(
-            min(helper_positions),
-            len(tokens),
-            "path validation must occur before the function returns",
+            min(private_positions),
+            min(publish_positions),
+            "stage validation must precede publication",
         )
+        self.assertTrue(helpers & set(tokens))
 
 
 @unittest.skipUnless(
