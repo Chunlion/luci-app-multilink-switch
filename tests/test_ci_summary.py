@@ -63,6 +63,27 @@ class SummaryLoader(unittest.TestCase):
             output.getvalue(),
         )
 
+    def test_main_fails_on_unexpected_successes(self):
+        summary = load_summary()
+        original_patterns = summary.PATTERNS
+        original_run_pattern = summary.run_pattern
+        output = io.StringIO()
+
+        result = unittest.TestResult()
+        result.testsRun = 1
+        result.unexpectedSuccesses = [unittest.FunctionTestCase(lambda: None)]
+        summary.PATTERNS = ("synthetic-pattern.py",)
+        summary.run_pattern = lambda pattern: result
+        try:
+            with contextlib.redirect_stdout(output):
+                status = summary.main()
+        finally:
+            summary.PATTERNS = original_patterns
+            summary.run_pattern = original_run_pattern
+
+        self.assertEqual(status, 1)
+        self.assertIn("unexpected_successes=1", output.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
