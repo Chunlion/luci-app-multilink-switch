@@ -123,7 +123,7 @@ return view.extend({
 			}
 			Object.keys(states).forEach(k => { states[k].textContent = typeof s[k] === 'string' && s[k] || t('未知'); });
 			announceStatus(typeof s.detail === 'string' && s.detail || t('已读取状态；实际单连接出口请以线路诊断为准。'));
-			statusMeta.textContent = [s.checked && t(' · 校园网检测 ') + s.checked,s.updated && t(' · 状态刷新 ') + s.updated]
+			statusMeta.textContent = [s.checked && t(' · 上次校园网检测 ') + s.checked,s.updated && t(' · 本页状态读取 ') + s.updated]
 				.filter(v => typeof v === 'string' && v).join('');
 		}
 		let refreshPending = false, pendingRefresh = null, needsRefresh = false;
@@ -229,7 +229,7 @@ return view.extend({
 		refreshButton.addEventListener('click', () => refresh());
 		show(data[1]);
 		root.appendChild(block('当前状态', grid, links,
-			el('p',{class:'cdw-note', role:'note'},'策略卡表示已安装的出口规则；健康卡和认证卡表示当前探测状态，两者不等同于单个连接的实际出口。'),
+			el('p',{class:'cdw-note', role:'note'},'策略卡表示已安装的出口规则；健康卡和认证卡表示当前探测状态，两者不等同于单个连接的实际出口。 检测记录时间不等于当前线路健康；读取失败不代表线路断网。'),
 			el('div',{class:'cdw-footer'},refreshButton,statusLine)));
 		if (ro) { root.appendChild(el('p',{},'当前账号仅可查看状态。')); addPoll(); return root; }
 		const form = el('form', {autocomplete:'off'});
