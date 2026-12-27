@@ -17,8 +17,8 @@ CFG = "etc/config/campus_dualwan"
 
 def package_versions():
     text = MAKEFILE.read_text()
-    version = re.search(r"(?m)^PKG_VERSION:=([^\\r\\n]+)$", text)
-    release = re.search(r"(?m)^PKG_RELEASE:=([^\\r\\n]+)$", text)
+    version = re.search(r"(?m)^PKG_VERSION:=([^\r\n]+)$", text)
+    release = re.search(r"(?m)^PKG_RELEASE:=([^\r\n]+)$", text)
     assert version and release, "Makefile package version/release is missing"
     version = version.group(1).strip()
     release = release.group(1).strip()
@@ -72,7 +72,7 @@ def ipk(p):
     assert b"IPKG_INSTROOT" in prerm and b"exit 1" in prerm, "IPK prerm must abort on failed restore"
     data = ctrl["control"][0].decode()
     assert f"Package: {PKG}\n" in data and "Architecture: all\n" in data, data
-    version = re.search(r"^Version: (\\S+)$", data, re.M)
+    version = re.search(r"^Version: (\S+)$", data, re.M)
     assert version and version.group(1) in package_versions(), (
         "unexpected IPK package version",
         version.group(1) if version else None,
@@ -88,7 +88,7 @@ def apk(p, binpath, keys):
     subprocess.run([*cmd, "verify", p], check=True)
     data = subprocess.check_output([*cmd, "adbdump", p], text=True)
     assert f"  name: {PKG}\n" in data and "  arch: noarch\n" in data, data[:500]
-    version = re.search(r"^  version: (\\S+)$", data, re.M)
+    version = re.search(r"^  version: (\S+)$", data, re.M)
     assert version and version.group(1) in package_versions(), (
         "unexpected APK package version",
         version.group(1) if version else None,
