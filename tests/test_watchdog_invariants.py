@@ -46,9 +46,8 @@ class WatchdogInvariantContracts(WatchdogCharacterization):
         self.assertFalse((self.t / "running").exists())
         self.assertEqual((self.t / "nft").read_text(), "")
 
-    @unittest.expectedFailure
     def test_usb_identity_change_must_fail_closed_without_stale_guard(self):
-        """A new USB l3_device must block until an explicit re-apply."""
+        """A new USB l3_device must quarantine until an explicit re-apply."""
         self.change(mode4="campus")
         self.cli("apply")
         self.replace_uci_f50_device("eth9")
@@ -56,10 +55,11 @@ class WatchdogInvariantContracts(WatchdogCharacterization):
         self.run_steady_monitor_once()
 
         guard = (self.t / "nft").read_text() if (self.t / "nft").exists() else ""
-        # Do not silently migrate.  A stale eth1 guard is unsafe, and rendering
-        # a new eth9 guard would be an implicit identity change without review.
         self.assertNotIn("eth1", guard)
         self.assertNotIn("eth9", guard)
+        self.assertIn("policy drop", guard)
+        self.assertTrue((self.t / "run/identity_fault").exists())
+        self.assertTrue((self.t / "run/quarantine").exists())
         self.assertIn("配置、接口或保护规则有变", (self.t / "run/auth").read_text())
 
     @unittest.expectedFailure

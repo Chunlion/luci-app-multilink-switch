@@ -19,7 +19,7 @@ The build workflow pins `actions/checkout`, `actions/cache`, and `actions/upload
 
 测试集合会随每一轮新增用例变化，本文不硬编码旧 run ID 或测试数量；以目标提交对应的 Actions job summary 为准。默认测试使用虚构账号、接口、认证表单和隔离模拟服务，不连接真实校园网、F50 或 R3G。任何可选环境缺失都应按测试脚本明确标为 **skipped**，不能把跳过当成通过。
 
-`tests/test_watchdog_invariants.py` 另外登记两个尚未满足的安全契约：USB `l3_device` 身份变化必须 fail-closed 且不保留旧 guard，以及同一代次的自有残留优先级规则必须能安全恢复。直接禁用后启动恢复托管状态、postcheck 漂移时禁止认证都已提升为普通通过契约。剩余 gap 使用 `unittest.expectedFailure`，只记录当前缺口，不修改运行时代码。`UNIT_TEST_SUMMARY` 会同时输出 `expected_failures` 与 `unexpected_successes`；预期失败不算 CI 失败，但一旦运行时改动令剩余契约意外通过，`unexpected_successes` 会使 CI 失败，提醒维护者把该用例审查后提升为普通通过测试。外部 1350 优先级规则的保护测试不是 expected failure，必须始终正常通过。
+`tests/test_watchdog_invariants.py` 另外登记一个尚未满足的安全契约：同一代次的自有残留优先级规则必须能安全恢复。USB `l3_device` 身份变化已经提升为普通通过契约：watchdog 只在仍拥有保护表时用一次 nft 事务替换为 forwarding `policy drop` 隔离表，外部表绝不触碰，并在显式重新应用后清除标记。直接禁用后启动恢复托管状态、postcheck 漂移时禁止认证也都是普通通过契约。剩余 gap 使用 `unittest.expectedFailure`，只记录当前缺口，不修改运行时代码。`UNIT_TEST_SUMMARY` 会同时输出 `expected_failures` 与 `unexpected_successes`；预期失败不算 CI 失败，但一旦运行时改动令剩余契约意外通过，`unexpected_successes` 会使 CI 失败，提醒维护者把该用例审查后提升为普通通过测试。外部 1350 优先级规则的保护测试不是 expected failure，必须始终正常通过。
 
 ```sh
 python3 scripts/ci-test-summary.py
@@ -61,15 +61,15 @@ OPENWRT_ROOTFS=/path/to/rootfs CDW_BROWSER_TESTS=1 CDW_UBUS_TESTS=1 CDW_NETNS_TE
 
 ## Watchdog / monitor characterization（simulation）
 
-**现场阻断项：** 当前模拟会同时切换 UCI 配置与 ubus 的 `l3_device`（例如 eth1 → usb0）。watchdog 会发现活动保护表的身份摘要不匹配并报警，但不会移除旧表或自动迁移到新设备；旧表不覆盖新设备，仍构成 fail-open 风险。在完成真实 R3G/F50 验证并实现明确的身份失配保护前，不应把 watchdog 描述为可自愈或可自动迁移。
+**现场阻断项：** 当前模拟会同时切换 UCI 配置与 ubus 的 `l3_device`（例如 eth1 → usb0）。若活动保护表仍由插件拥有，watchdog 会在一次 nft 事务中替换为不引用任一 WAN 的 forwarding `policy drop` quarantine，并阻止认证；外部或未拥有的表只记录保护状态未确认且保持原字节不变。该模拟不等同于 R3G/F50 实机验证，不能据此承诺 USB 枚举稳定性、nft 事务行为或自动恢复时延。
 
-`tests/test_watchdog_characterization.py` 在一次成功 `apply` 后注入运行时故障，并把当前行为记录为 deterministic evidence；它不修改运行时代码，也不把模拟结果当成 R3G/F50 现场验收：
+`tests/test_watchdog_characterization.py` 在一次成功 `apply` 后注入运行时故障，并把 deterministic evidence 和 fail-closed 契约固定下来；它不修改运行时代码，也不把模拟结果当成 R3G/F50 现场验收：
 
 - monitor 已完成首次 reconcile 后，mwan3 被停止时，`tick` 报告“配置、接口或保护规则有变”，但当前 steady-state monitor 不会再次调用 reconcile 或自动启动 mwan3。
 - 已拥有的 nft 保护表被删除时，`tick` 会在设备身份仍匹配时重建它；postcheck 漂移会在 status 暴露“规则异常”，不会由 `tick` 静默重写 mwan3。steady-state `tick` 的 `ready` 门禁现在包含 postcheck，因此认证探测和自动登录会被阻止，并提示用户重新应用配置；这条安全契约已由普通测试覆盖。
 - mwan3 停止后遗留的 2061/2062 owned-looking priority rules 会按当前 `routing_safe` 的 fail-closed 逻辑阻止 boot；同样，外部 1350 priority rule 也阻止 boot，且配置、guard、foreign-rule fixture 与托管 digest 均保持不变。
 - 直接把 UCI `enabled` 改为 0 再走 init 的 `start_service` 时，入口会调用同一 guarded `apply` 恢复路径；有托管状态时恢复 mwan3、保护表和检测服务，无状态时不做配置变更，任何 ownership/外部修改失败都会保留备份、状态与 guard 并报告。
-- 当前模拟中 USB device identity 改变时，UCI 与 ubus 的 `l3_device` 都会改为新设备；`refresh_guard` 因旧 guard 头部仍是 eth1 而拒绝继续探测，并写入“配置、接口或保护规则有变”的告警，但保留旧 guard、不迁移到新设备。由于新设备不匹配旧保护规则，仍是已记录的 fail-open gap。网关路由短暂缺失时 guard 先去掉私有网关例外，路由回来后由 `tick` 刷新已拥有的 guard。
+- 当前模拟中 USB device identity 改变时，UCI 与 ubus 的 `l3_device` 都会改为新设备；若仍拥有原保护表，`refresh_guard` 通过单次 nft 事务替换为不引用任一 WAN 的 forwarding `policy drop` quarantine，并阻止 status、queue_login、steady-state probe/login，重复 tick 不重写。外部修改或未拥有的表只写入“保护状态未确认”标记，保持外部 nft 字节不变；显式重新应用当前身份后恢复 active guard 并清除标记。网关路由短暂缺失时 guard 先去掉私有网关例外，路由回来后由 `tick` 刷新已拥有的 guard。
 
 这些是当前模拟证据和已知边界，不能解读为 watchdog 已具备故障自愈、硬件可用性或主备切换时延保证。
 
