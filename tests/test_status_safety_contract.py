@@ -43,7 +43,7 @@ def _function_body(source: str, name: str, next_name: str) -> str:
 
 
 def _status_dispatch(source: str) -> str:
-    match = re.search(r"(?m)^\\s*status\\)\\s*(.*?)\\s*;;", source)
+    match = re.search(r"(?m)^\s*status\)\s*(.*?)\s*;;", source)
     if not match:
         raise AssertionError("status dispatch is missing")
     return match.group(1)
@@ -63,7 +63,7 @@ def _status_has_artifact_proof(source: str) -> bool:
 
 def _pair_is_proven(source: str, body: str) -> bool:
     direct = all(
-        re.search(rf"regular_artifact\\s+[^\\n]*\\$RUN/{re.escape(path)}", body)
+        re.search(rf"regular_artifact\s+[^\n]*\$RUN/{re.escape(path)}", body)
         for path in ("guard", "guard.live")
     )
     delegated = "run_artifacts_safe" in body
@@ -113,7 +113,7 @@ class StatusReadSafetyContracts(unittest.TestCase):
         reads = [
             path
             for path in RUN_ARTIFACTS
-            if re.search(rf"(?:cat|grep[^\\n]*)[^\\n]*\\$RUN/{re.escape(path)}", status)
+            if re.search(rf"(?:cat|grep[^\n]*)[^\n]*\$RUN/{re.escape(path)}", status)
         ]
         self.assertTrue(reads, "status should have explicit reads for its state markers")
         self.assertTrue(
@@ -126,9 +126,9 @@ class StatusReadSafetyContracts(unittest.TestCase):
         """The isolated label needs a trusted marker and a trusted live snapshot."""
         status = _function_body(self.source, "status_json", "reconcile")
         self.assertIn("guard_owned", status)
-        self.assertRegex(status, r"grep[^\\n]*cdw_quarantine[^\\n]*\\$RUN/guard\\.live")
-        self.assertRegex(status, r"grep[^\\n]*policy drop[^\\n]*\\$RUN/guard\\.live")
-        self.assertRegex(status, r"regular_artifact[^\\n]*\\$RUN/quarantine")
+        self.assertRegex(status, r"grep[^\n]*cdw_quarantine[^\n]*\$RUN/guard\.live")
+        self.assertRegex(status, r"grep[^\n]*policy drop[^\n]*\$RUN/guard\.live")
+        self.assertRegex(status, r"regular_artifact[^\n]*\$RUN/quarantine")
         self.assertTrue(
             _status_has_artifact_proof(self.source),
             "isolation branch must prove all marker files before reporting isolated",
