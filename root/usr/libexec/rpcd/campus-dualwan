@@ -41,14 +41,15 @@ function get() {
 }
 function status() {
 	let out={}, p=fs.popen(CLI+' status 2>/dev/null','r');
-	if (p) {
-		let raw=p.read(8193), ret=p.close();
-		if (ret===0 && length(raw)<=8192) {
-			let st=json(raw);
-			for (let k in ['v4','v6','auth','detail','updated'])
-				if (type(st[k])=='string' && length(st[k])<=512) out[k]=st[k];
-		}
-	}
+	if (!p) return {ok:false,error:'无法启动状态检查。'};
+	let raw=p.read(8193), ret=p.close();
+	if (ret!==0) return {ok:false,error:'状态检查命令失败。'};
+	if (length(raw)>8192) return {ok:false,error:'状态响应过大。'};
+	let st;
+	try { st=json(raw); } catch (_) { return {ok:false,error:'状态响应格式无效。'}; }
+	for (let k in ['v4','v6','auth','detail','updated'])
+		if (type(st[k])=='string' && length(st[k])<=512) out[k]=st[k];
+	out.ok=true;
 	return out;
 }
 function textok(s,maxlen) {
