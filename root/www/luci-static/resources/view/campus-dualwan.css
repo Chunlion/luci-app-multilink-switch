@@ -8,6 +8,8 @@
 .cdw .cdw-stat strong,.cdw .cdw-note,.cdw .cdw-msg {overflow-wrap:anywhere}
 .cdw .cdw-field select,.cdw .cdw-field input {box-sizing:border-box;width:100%;max-width:100%}
 .cdw .cdw-box {border:0;min-width:0;margin:0;padding:0}
+.cdw .cdw-legend {font-weight:600;padding:0 .25rem}
+.cdw .cdw-dirty {margin:.75rem 0;padding:.65rem .8rem;border:1px solid var(--warning-color, #a66b00);border-radius:.25rem;background:var(--warning-bg, transparent);font-weight:600}
 .cdw .cdw-toggle {display:inline-flex;align-items:center;gap:.45rem;min-height:2rem;margin:.25rem 0}
 .cdw .cdw-toggle input {margin:0}
 .cdw .cdw-note {margin:.5rem 0;font-size:.93em}
