@@ -295,6 +295,8 @@ class LifecycleStateIntegrity(test_core.Core):
     def assert_stop_rejects_artifact_alias(self, name, kind):
         self.cli("apply")
         artifact = self.t / "state" / name
+        if name == "next.sha":
+            artifact.write_bytes((self.t / "state" / "installed.sha").read_bytes())
         payload = artifact.read_bytes()
         external = None
         if kind == "symlink":
@@ -339,6 +341,15 @@ class LifecycleStateIntegrity(test_core.Core):
 
     def test_stop_rejects_nonregular_running_marker(self):
         self.assert_stop_rejects_artifact_alias("was_running", "directory")
+
+    def test_stop_rejects_symlinked_next_digest(self):
+        self.assert_stop_rejects_artifact_alias("next.sha", "symlink")
+
+    def test_stop_rejects_hardlinked_next_digest(self):
+        self.assert_stop_rejects_artifact_alias("next.sha", "hardlink")
+
+    def test_stop_rejects_nonregular_next_digest(self):
+        self.assert_stop_rejects_artifact_alias("next.sha", "directory")
 
     def test_stop_propagates_foreign_state_cleanup_failure(self):
         original = self.stock.read_bytes()
