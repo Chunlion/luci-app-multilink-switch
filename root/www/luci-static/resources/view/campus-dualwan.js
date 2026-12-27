@@ -84,7 +84,7 @@ return view.extend({
 			el('h1', {}, '校园网与 F50'),
 			el('p', {}, '设备始终连同一个 Wi-Fi。这里切换的是上网出口，不会修改 Wi-Fi 名称和密码。'));
 		const statusLine = el('p', {class:'cdw-note', role:'status', 'aria-live':'polite', 'aria-atomic':'true'});
-		const statusText = el('span', {}), statusMeta = el('small', {'aria-hidden':'true'});
+		const statusText = el('span', {}), statusMeta = el('small', {'class':'cdw-status-meta'});
 		statusLine.appendChild(statusText); statusLine.appendChild(statusMeta);
 		const note = el('p', {id:'cdw-message', role:'status', 'aria-live':'polite', 'aria-atomic':'true', tabindex:'-1', class:'cdw-msg'});
 		const dirtyBanner = el('div', {id:'cdw-dirty-banner', class:'cdw-dirty', role:'status', 'aria-live':'polite', 'aria-atomic':'true', hidden:'true'},
