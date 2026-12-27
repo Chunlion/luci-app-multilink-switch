@@ -478,7 +478,11 @@ owns_config() {
         [ "$digest" = "$(cat "$STATE/next.sha" 2>/dev/null)" ]
 }
 stock_config() { [ ! -L "$ETC/config/mwan3" ] && [ -s "$ETC/config/mwan3" ] && [ "$(sha "$ETC/config/mwan3")" = "$STOCK" ]; }
-putconfig() { cp -p "$1" "$ETC/config/.campus-dualwan-new" && mv -f "$ETC/config/.campus-dualwan-new" "$ETC/config/mwan3"; }
+putconfig() {
+    local src=$1 tmp="$ETC/config/.campus-dualwan-new"
+    private_copy "$src" "$tmp" || return 1
+    safe_replace "$tmp" "$ETC/config/mwan3"
+}
 postcheck() {
     local f t rules mark ld
     ld=$(l3 lan); devname "$ld" || return 1
