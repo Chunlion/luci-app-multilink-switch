@@ -147,10 +147,13 @@ jobs:
           source_commit=${EXPECTED_COMMIT}
           sdk_versions=24.10.7 25.12.2
           EOF
-          : >bundle/SHA256SUMS
-          while IFS= read -r file; do
-            sha256sum "${file}" >>bundle/SHA256SUMS
-          done < <(find bundle/24.10.7 bundle/25.12.2 -type f -print | LC_ALL=C sort)
+          (
+            cd bundle
+            : >SHA256SUMS
+            while IFS= read -r file; do
+              sha256sum "${file}" >>SHA256SUMS
+            done < <(find 24.10.7 25.12.2 -type f -print | LC_ALL=C sort)
+          )
           archive="campus-dualwan-${EXPECTED_TAG}-${EXPECTED_COMMIT}.tar.gz"
           GZIP=-n tar --sort=name --owner=0 --group=0 --numeric-owner \
             --mtime="@${source_epoch}" -czf "${archive}" \
