@@ -50,7 +50,7 @@ class LifecycleHook(unittest.TestCase):
             "#!/bin/sh\n"
             "printf invoked >" + str(self.root / "called") + "\n"
             "[ ! -e " + str(self.root / "fail") + "] || exit 1\n"
-            "[ -e " + str(self.root / "leave") + "] || rm -rf " + str(self.state) + "\n"
+            "[ -e " + str(self.root / "leave") + " ] || rm -rf " + str(self.state) + "\n"
         )
         self.init.chmod(0o755)
 
