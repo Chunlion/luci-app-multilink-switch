@@ -7,7 +7,8 @@ start_service() {
         # A direct UCI disable must restore a previously owned takeover before
         # init returns. The controller's guarded apply path is a no-op with no
         # state and preserves state/backup/guard when ownership checks fail.
-        if [ -d /etc/campus-dualwan-state ]; then
+        if [ -e /etc/campus-dualwan-state ] || [ -L /etc/campus-dualwan-state ] ||
+           [ -e /etc/campus-dualwan-state.new ] || [ -L /etc/campus-dualwan-state.new ]; then
             /usr/libexec/campus-dualwan apply || {
                 logger -t campus-dualwan 'disabled startup restore failed; takeover state retained' 2>/dev/null || :
                 return 1
