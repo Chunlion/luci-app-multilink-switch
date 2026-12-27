@@ -2,8 +2,9 @@
 
 The postcheck contract is a normal passing invariant after the runtime gate was
 added. The remaining expectedFailure cases capture unresolved gaps identified by
-the characterization suite. The foreign-rule test is already a passing
-invariant and must stay that way.
+the characterization suite. Direct-disable restore is a normal passing
+invariant. The foreign-rule test is already a passing invariant and must stay
+that way.
 """
 from __future__ import annotations
 
@@ -33,24 +34,17 @@ class WatchdogInvariantContracts(WatchdogCharacterization):
         self.assertNotIn("auth check campus", log)
         self.assertNotIn("auth login campus", log)
 
-    @unittest.expectedFailure
     def test_direct_disable_then_init_start_must_restore_managed_state(self):
         """A disabled UCI flag must not leave takeover state active at boot."""
         self.cli("apply")
         self.change(enabled="0")
 
-        process = subprocess.run(
-            ["/bin/sh", "-c", f". {shlex.quote(str(INIT))}; start_service"],
-            env=self.env,
-            text=True,
-            capture_output=True,
-            timeout=5,
-        )
+        process = self.init_start()
 
         self.assertEqual(process.returncode, 0, process.stderr)
         self.assertFalse((self.t / "state").exists())
         self.assertFalse((self.t / "running").exists())
-        self.assertFalse((self.t / "nft").exists())
+        self.assertEqual((self.t / "nft").read_text(), "")
 
     @unittest.expectedFailure
     def test_usb_identity_change_must_fail_closed_without_stale_guard(self):

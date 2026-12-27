@@ -651,7 +651,14 @@ run_service() {
         now=${now%%.*}
         if [ "$now" -ge "$next" ] || { [ "$ok" = 1 ] && { [ -f "$RUN/login" ] || [ -f "$RUN/recheck" ]; }; }; then
             if rpc_idle; then
-                [ "$(cfg enabled)" = 1 ] || return 0
+                if [ "$(cfg enabled)" != 1 ]; then
+                    # Reuse the transactional guard used by apply/stop. A
+                    # committed disable restores an owned takeover; an absent
+                    # state is a no-op, while failed ownership checks retain
+                    # every recovery artifact and report through bad().
+                    locked apply_locked runtime || return 1
+                    return 0
+                fi
                 if [ "$ok" = 0 ] && locked reconcile; then ok=1; fi
                 if [ "$ok" = 1 ]; then
                     gap=$(cfg interval); number "$gap" 30 3600 || gap=30
