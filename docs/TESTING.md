@@ -61,7 +61,7 @@ OPENWRT_ROOTFS=/path/to/rootfs CDW_BROWSER_TESTS=1 CDW_UBUS_TESTS=1 CDW_NETNS_TE
 
 ## Watchdog / monitor characterization（simulation）
 
-**现场阻断项：** 当前模拟会同时切换 UCI 配置与 ubus 的 `l3_device`（例如 eth1 → usb0）。若活动保护表仍由插件拥有，watchdog 会在一次 nft 事务中替换为不引用任一 WAN 的 forwarding `policy drop` quarantine，并阻止认证；外部或未拥有的表只记录保护状态未确认且保持原字节不变。该模拟不等同于 R3G/F50 实机验证，不能据此承诺 USB 枚举稳定性、nft 事务行为或自动恢复时延。
+**现场阻断项：** 当前模拟会同时切换 UCI 配置与 ubus 的 `l3_device`（例如 eth1 → usb0）。若活动保护表仍由插件拥有，watchdog 会在一次 nft 事务中替换为不引用任一 WAN 的 整个 forwarding hook 的 `policy drop` quarantine，并阻止认证；外部或未拥有的表只记录保护状态未确认且保持原字节不变。该模拟不等同于 R3G/F50 实机验证，不能据此承诺 USB 枚举稳定性、nft 事务行为或自动恢复时延。
 
 `tests/test_watchdog_characterization.py` 在一次成功 `apply` 后注入运行时故障，并把 deterministic evidence 和 fail-closed 契约固定下来；它不修改运行时代码，也不把模拟结果当成 R3G/F50 现场验收：
 
@@ -69,7 +69,7 @@ OPENWRT_ROOTFS=/path/to/rootfs CDW_BROWSER_TESTS=1 CDW_UBUS_TESTS=1 CDW_NETNS_TE
 - 已拥有的 nft 保护表被删除时，`tick` 会在设备身份仍匹配时重建它；postcheck 漂移会在 status 暴露“规则异常”，不会由 `tick` 静默重写 mwan3。steady-state `tick` 的 `ready` 门禁现在包含 postcheck，因此认证探测和自动登录会被阻止，并提示用户重新应用配置；这条安全契约已由普通测试覆盖。
 - mwan3 停止后遗留的 2061/2062 owned-looking priority rules 会按当前 `routing_safe` 的 fail-closed 逻辑阻止 boot；同样，外部 1350 priority rule 也阻止 boot，且配置、guard、foreign-rule fixture 与托管 digest 均保持不变。
 - 直接把 UCI `enabled` 改为 0 再走 init 的 `start_service` 时，入口会调用同一 guarded `apply` 恢复路径；有托管状态时恢复 mwan3、保护表和检测服务，无状态时不做配置变更，任何 ownership/外部修改失败都会保留备份、状态与 guard 并报告。
-- 当前模拟中 USB device identity 改变时，UCI 与 ubus 的 `l3_device` 都会改为新设备；若仍拥有原保护表，`refresh_guard` 通过单次 nft 事务替换为不引用任一 WAN 的 forwarding `policy drop` quarantine，并阻止 status、queue_login、steady-state probe/login，重复 tick 不重写。外部修改或未拥有的表只写入“保护状态未确认”标记，保持外部 nft 字节不变；显式重新应用当前身份后恢复 active guard 并清除标记。网关路由短暂缺失时 guard 先去掉私有网关例外，路由回来后由 `tick` 刷新已拥有的 guard。
+- 当前模拟中 USB device identity 改变时，UCI 与 ubus 的 `l3_device` 都会改为新设备；若仍拥有原保护表，`refresh_guard` 通过单次 nft 事务替换为不引用任一 WAN 的 整个 forwarding hook 的 `policy drop` quarantine，并阻止 status、queue_login、steady-state probe/login，重复 tick 不重写。外部修改或未拥有的表只写入“保护状态未确认”标记，保持外部 nft 字节不变；显式重新应用当前身份后恢复 active guard 并清除标记。网关路由短暂缺失时 guard 先去掉私有网关例外，路由回来后由 `tick` 刷新已拥有的 guard。
 
 这些是当前模拟证据和已知边界，不能解读为 watchdog 已具备故障自愈、硬件可用性或主备切换时延保证。
 

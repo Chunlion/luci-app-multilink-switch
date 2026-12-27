@@ -736,8 +736,8 @@ status_json() {
         fi
         if [ -z "$a" ] && ! uses_campus; then a='未选用校园网'
         elif [ -z "$a" ] && [ "$managed" != 1 ]; then a='策略未就绪'
-        elif ! "$SELF" running >/dev/null 2>&1; then a='检测服务未运行'
-        elif [ -f "$RUN/login" ] || [ -f "$RUN/recheck" ]; then a='等待检测'
+        elif [ -z "$a" ] && ! "$SELF" running >/dev/null 2>&1; then a='检测服务未运行'
+        elif [ -z "$a" ] && { [ -f "$RUN/login" ] || [ -f "$RUN/recheck" ]; }; then a='等待检测'
         elif [ -z "$a" ]; then
             a=$(cat "$RUN/auth" 2>/dev/null)
             checked=$(cat "$RUN/auth_time" 2>/dev/null)
