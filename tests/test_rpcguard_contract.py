@@ -186,21 +186,38 @@ class RpcdRpcGuardContract(unittest.TestCase):
         source = RPCD.read_text(encoding="utf-8")
         functions = _ucode_functions(source)
         proof_helpers = _verified_ucode_helpers(source)
+        open_helpers = {
+            name
+            for name, body in functions.items()
+            if re.search(r"fs\.open\s*\(\s*GUARD\b", body)
+        }
 
         self.assertTrue(
             proof_helpers,
             "rpcd needs a shared lstat/type/nlink guard-artifact helper",
         )
+        self.assertTrue(open_helpers, "rpcd must centralize GUARD opening")
         for name in ("get", "apply"):
             body = functions.get(name, "")
             self.assertTrue(body, f"missing rpcd {name}()")
+            delegated = any(
+                re.search(rf"\b{re.escape(helper)}\s*\(", body)
+                for helper in open_helpers
+            )
+            self.assertTrue(
+                delegated,
+                f"{name}() must delegate GUARD opening to the shared helper",
+            )
+
+        for name in open_helpers:
+            body = functions[name]
             offsets = [m.start() for m in re.finditer(r"fs\.open\s*\(\s*GUARD\b", body)]
-            self.assertTrue(offsets, f"{name}() must open the RPC guard")
             for offset in offsets:
                 before = body[:offset]
                 delegated = any(
-                    re.search(rf"\b{re.escape(helper)}\s*\(\s*(?:GUARD|guard)\b", before)
+                    re.search(rf"\b{re.escape(helper)}\s*\(", before)
                     for helper in proof_helpers
+                    if helper != name
                 )
                 direct = re.search(
                     r"fs\.lstat\s*\(\s*GUARD\b",
@@ -210,6 +227,7 @@ class RpcdRpcGuardContract(unittest.TestCase):
                     direct or delegated,
                     f"{name}() opens GUARD without a no-follow preflight",
                 )
+
 
     def test_guard_open_rejects_non_regular_and_multi_link_paths(self):
         source = RPCD.read_text(encoding="utf-8")
@@ -230,16 +248,27 @@ class ControllerRpcGuardContract(unittest.TestCase):
     def test_controller_has_no_raw_rpcguard_append(self):
         source = CONTROLLER.read_text(encoding="utf-8")
         self.assertIn("RPCGUARD", source, "RPCGUARD path disappeared from controller")
-        raw = [
-            line.strip()
-            for line in source.splitlines()
-            if "RPCGUARD" in line and ">>" in line
-        ]
-        self.assertEqual(
-            raw,
-            [],
-            "RPCGUARD must be opened by a shared no-follow helper, never a raw shell append",
+        proof_helpers = _verified_shell_helpers(source)
+        rpcguard_helpers = _rpcguard_helpers(source, proof_helpers)
+        raw_helpers = []
+        for name in _shell_function_names(source):
+            body = _shell_function(source, name)
+            if "RPCGUARD" in body and ">>" in body:
+                raw_helpers.append(name)
+
+        self.assertTrue(
+            rpcguard_helpers,
+            "RPCGUARD must have a shared no-follow helper",
         )
+        self.assertTrue(
+            raw_helpers,
+            "the shared helper must own the only RPCGUARD descriptor open",
+        )
+        self.assertTrue(
+            set(raw_helpers) <= rpcguard_helpers,
+            "raw RPCGUARD descriptor opens must stay inside the checked helper",
+        )
+
 
     def test_controller_delegates_every_rpcguard_lock_site(self):
         source = CONTROLLER.read_text(encoding="utf-8")
