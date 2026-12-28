@@ -259,7 +259,7 @@ return view.extend({
 		controls.mode6 = sel('mode6',[['disabled',t('阻止受管 LAN 使用 IPv6 外网')]].concat(modes),c.mode6);
 		const mkIf = (k, empty) => {
 			let list = names.map(name => [name,name]);
-			if (c[k] && names.indexOf(c[k]) < 0) list.push([c[k], c[k] + '（当前不可选）']);
+			if (c[k] && names.indexOf(c[k]) < 0) list.push([c[k], c[k] + t('（当前不可选）')]);
 			return (controls[k] = sel(k,[['',empty]].concat(list),c[k]));
 		};
 		controls.campus_weight = input('campus_weight','number', c.campus_weight || 1, {min:'1',max:'100',step:'1'});
