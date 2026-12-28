@@ -122,8 +122,8 @@ class WatchdogCharacterization(test_core.Core):
         # These are the plugin's own priority rules left behind by a crash.
         foreign = self.t / "foreign_rules"
         foreign.write_text(
-            "2061: from all fwmark 0x3d00/0x3f00 6\n"
-            "2062: from all fwmark 0x3e00/0x3f00 7\n"
+            "2029: from all fwmark 0x1d00/0x1f00 6\n"
+            "2030: from all fwmark 0x1e00/0x1f00 7\n"
         )
         foreign_before = foreign.read_bytes()
         digest_before = (self.t / "state/installed.sha").read_bytes()
@@ -131,7 +131,7 @@ class WatchdogCharacterization(test_core.Core):
         self.cli("boot", False)
 
         # Current routing_safe requires mwan3 to be running before it accepts
-        # 2061/2062, so boot fails closed and leaves every takeover artifact
+        # 2029/2030, so boot fails closed and leaves every takeover artifact
         # untouched, including the pre-existing priority-rule fixture.
         self.assertFalse((self.t / "running").exists())
         self.assertEqual(self.stock.read_bytes(), before)
