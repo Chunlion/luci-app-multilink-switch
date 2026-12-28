@@ -75,8 +75,10 @@ verify_archive() {
     echo "$digest  $1" | sha256sum --status -c -
 }
 if [[ ! -s "$cache/$archive" ]]; then
+  # Bound both connection setup and total transfer time so a stalled
+  # download cannot consume the whole package job.
   curl --proto '=https' --proto-redir '=https' --fail --show-error --location \
-    --retry 3 "$url" -o "$work/$archive"
+    --connect-timeout 30 --max-time 1800 --retry 3 "$url" -o "$work/$archive"
   verify_archive "$work/$archive" || { echo "SDK checksum/size mismatch" >&2; exit 1; }
   cp -- "$work/$archive" "$cache/$archive"
 fi
