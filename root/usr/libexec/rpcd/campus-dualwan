@@ -8,7 +8,7 @@ const STAGE='/etc/config/.campus-dualwan-stage', LOCK='/var/lock/campus-dualwan-
 const GUARD='/var/lock/campus-dualwan-rpc.guard', CLI='/usr/libexec/campus-dualwan';
 const fields=['enabled','auto_login','mode4','mode6','campus_iface','f50_iface',
 	'campus_v6','f50_v6','campus_weight','f50_weight','campus_quota_mb','f50_quota_mb',
-	'quota_auto_switch','interval','portal_ip','username'];
+	'quota_auto_switch','interval','portal_ip','username','campus_name','f50_name'];
 const modes=['campus','f50','campus_first','f50_first','balance'];
 const verbs={get:{},status:{},probe:{},apply:{config:{},password_action:'',password:'',revision:''},login:{}};
 const fail=(msg)=>({ok:false,message:msg});
@@ -105,6 +105,8 @@ function check(v,action,pw) {
 	}
 	for (let k in ['campus_quota_mb','f50_quota_mb'])
 		if (type(v[k])!='int' || v[k]<0 || v[k]>1048576) return '每日流量限额应为 0–1048576 MiB，0 表示不限额。';
+	for (let k in ['campus_name','f50_name'])
+		if (!textok(v[k],32)) return '线路显示名称不能超过 32 个字符，且不能包含控制字符。';
 	if (!private4(v.portal_ip)) return '请输入线路 A 认证服务器的私有 IPv4 地址。';
 	if (!textok(v.username,128) || !textok(pw,256) || index(['keep','set','clear'],action)<0 ||
 	    (action=='set') != !!length(pw)) return '账号或密码设置无效。';

@@ -24,7 +24,8 @@ MODES = ['campus','f50','campus_first','f50_first','balance']
 BASE = dict(enabled=True, auto_login=True, mode4='campus_first', mode6='disabled',
             campus_iface='campus', f50_iface='wwan', campus_v6='', f50_v6='',
             campus_weight=1, f50_weight=1, campus_quota_mb=0, f50_quota_mb=0,
-            quota_auto_switch=True, interval=30, portal_ip='172.18.3.3', username='student')
+            quota_auto_switch=True, interval=30, portal_ip='172.18.3.3', username='student',
+            campus_name='校园网', f50_name='F50')
 BACKEND = """#!/bin/sh
 case "$1" in
 status) [ ! -e /tmp/status-fail ] || exit 7; echo '{"v4":"campus","v6":"blocked","auth":"未检测","detail":"fixture","updated":"now","password":"do-not-return","quota":{"date":"2026-12-28","campus_limit_mb":"0","f50_limit_mb":"0","campus_used_mb":"0.00","f50_used_mb":"0.00","campus_status":"使用中","f50_status":"使用中","auto_switch":"1"}}';;
@@ -52,6 +53,7 @@ class ViewContract(unittest.TestCase):
             '按权重分配新连接', '双线路管理设置', '出口策略',
             '线路接口', '线路 A 认证', '立即检查并认证', '撤销修改',
             '保存并应用', '清除已保存的密码', '线路 A 权重', '线路 B 权重',
+            '线路显示名称', '低频设置。只影响本页面显示，不改变实际接口、出口策略或认证线路。',
             'IPv4 出口', 'IPv6 出口', '当前账号只能查看状态。', '测试线路延迟',
 			'流量限额状态无效，已暂停自动限额切换。请检查路由器上的限额状态文件。',
         ):
@@ -221,6 +223,18 @@ if (t('unknown') !== 'unknown') process.exit(3);
         self.assertIn('--cdw-primary', css)
         self.assertIn('.cdw-dirty', css)
 
+    def test_custom_line_name_contract(self):
+        view = VIEW.read_text()
+        for token in ('DEFAULT_LINE_NAMES', 'function lineText', 'campus_name', 'f50_name',
+                      'cdw-name-settings', 'maxlength:\'32\'', '线路显示名称'):
+            self.assertIn(token, view)
+        rpc = APP.read_text()
+        self.assertIn("'username','campus_name','f50_name'", rpc)
+        self.assertIn("textok(v[k],32)", rpc)
+        config = CONFIG.read_text()
+        self.assertIn("option campus_name '校园网'", config)
+        self.assertIn("option f50_name 'F50'", config)
+
 
 @unittest.skipUnless(ROOTFS and shutil.which('bwrap'), 'set OPENWRT_ROOTFS to enable isolated rpcd tests')
 class NativeRpc(unittest.TestCase):
@@ -267,6 +281,9 @@ class NativeRpc(unittest.TestCase):
         self.assertTrue(self.call('get')['config']['has_password'])
         self.assertTrue(self.call('login')['ok']); self.assertTrue((self.t/'runtime'/'queued').is_file())
         self.assertTrue(self.apply('clear')['ok']); self.assertFalse(self.call('get')['config']['has_password'])
+        self.assertTrue(self.apply(campus_name='宿舍宽带', f50_name='移动热点')['ok'])
+        names=self.call('get')['config']
+        self.assertEqual((names['campus_name'], names['f50_name']), ('宿舍宽带','移动热点'))
         self.assertEqual(stat.S_IMODE(self.conffile.stat().st_mode),0o600)
         self.assertFalse((self.t/'config'/'.campus-dualwan-stage').exists())
     def test_active_ipv6_validation_and_inactive_selections(self):
@@ -311,6 +328,8 @@ class NativeRpc(unittest.TestCase):
         self.assertFalse(self.apply('set','never-echo')['ok'])
         self.assertEqual(self.conffile.read_bytes(),before)
         self.assertIsNone(self.call('get')['config'].get('password'))
+        for opts in [dict(f50_name='x' * 33), dict(campus_name='线路\nA')]:
+            self.assertFalse(self.apply(**opts)['ok'], opts)
     @unittest.skipUnless(os.environ.get('CDW_UBUS_TESTS')=='1', 'requires sandbox permission for local AF_UNIX sockets')
     def test_real_ubus_dispatch(self):
         # User has a chosen login in the actual LuCI session; this independent test
@@ -415,6 +434,8 @@ class BrowserView(unittest.TestCase):
                 self.assertEqual(page.locator('#cdw-password').input_value(),'')
                 self.assertEqual(page.evaluate('window.poll.entries.length'),1)
                 self.assertIn('已保存',page.locator('#cdw-password').get_attribute('placeholder'))
+                self.assertIn('校园网', page.inner_text('.cdw'))
+                self.assertIn('F50', page.inner_text('.cdw'))
                 self.assertEqual(page.locator('not-html').count(),0)
                 self.assertFalse(page.locator('#cdw-campus_weight').is_visible())
                 self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"),width)
@@ -435,7 +456,7 @@ class BrowserView(unittest.TestCase):
                 self.assertFalse(page.evaluate("document.querySelector('form').checkValidity()"))
                 page.select_option('#cdw-f50_v6','wwan6');page.fill('#cdw-campus_weight','3')
                 self.assertTrue(page.locator('#cdw-campus_weight').is_visible())
-                self.assertIn('线路 A 75%', page.inner_text('.cdw'))
+                self.assertIn('校园网 75%', page.inner_text('.cdw'))
                 page.get_by_text('刷新状态').click()
                 self.assertEqual(page.input_value('#cdw-campus_weight'),'3')
                 if os.environ.get('CDW_SCREENSHOT_DIR'):

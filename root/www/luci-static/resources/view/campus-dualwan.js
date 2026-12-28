@@ -9,7 +9,8 @@ const api = (method, params) => rpc.declare({
 const getConfig = api('get'), getStatus = api('status'), getProbe = api('probe');
 const applyConfig = api('apply', ['config', 'password_action', 'password', 'revision']), login = api('login');
 const STATUS_TIMEOUT_MS = 8000, PROBE_TIMEOUT_MS = 30000, ACTION_TIMEOUT_MS = 15000, PROBE_REFRESH_MS = 15 * 60 * 1000;
-const VIEW_ASSET_VERSION = '0.1.0-r10';
+const VIEW_ASSET_VERSION = '0.1.0-r11';
+const DEFAULT_LINE_NAMES = {campus:'校园网', f50:'F50'};
 let activeCleanup = null;
 function withTimeout(promise, timeoutMs) {
 	let timer;
@@ -26,11 +27,9 @@ function isTimeout(error) { return !!error && error.code === 'timeout'; }
 // LuCI normally supplies _, but keep standalone/browser fixtures and older themes safe.
 function t(message) { return typeof _ === 'function' ? _(message) : message; }
 
-const modes = [
-	['campus', t('仅使用线路 A')], ['f50', t('仅使用线路 B')],
-	['campus_first', t('线路 A 优先，断线切到线路 B')], ['f50_first', t('线路 B 优先，断线切到线路 A')],
-	['balance', t('按权重分配新连接')]
-];
+function lineText(message, names) {
+	return String(message).replace(/线路 A/g, () => names.campus).replace(/线路 B/g, () => names.f50);
+}
 
 function el(tag, attrs, ...children) {
 	const n = document.createElement(tag);
@@ -90,7 +89,14 @@ return view.extend({
 		const ro = L.hasViewPermission() !== true;
 		if (!ro && (!loaded || !loaded.config || !Array.isArray(loaded.interfaces)))
 			return el('p', {class:'alert-message error'}, loaded && loaded.__timedOut ? t('设置读取超时，请刷新重试。') : (loaded && loaded.message) || t('未能读取双线路设置。请确认插件和 rpcd 已加载。'));
-		const c = ro ? {} : loaded.config, names = ro ? [] : loaded.interfaces.filter(s => typeof s === 'string');
+		const c = ro ? {} : Object.assign({campus_name:DEFAULT_LINE_NAMES.campus, f50_name:DEFAULT_LINE_NAMES.f50}, loaded.config);
+		const lineNames = {campus:c.campus_name || DEFAULT_LINE_NAMES.campus, f50:c.f50_name || DEFAULT_LINE_NAMES.f50};
+		const names = ro ? [] : loaded.interfaces.filter(s => typeof s === 'string');
+		const modes = [
+			['campus', lineText(t('仅使用线路 A'), lineNames)], ['f50', lineText(t('仅使用线路 B'), lineNames)],
+			['campus_first', lineText(t('线路 A 优先，断线切到线路 B'), lineNames)], ['f50_first', lineText(t('线路 B 优先，断线切到线路 A'), lineNames)],
+			['balance', t('按权重分配新连接')]
+		];
 		const controls = {}, states = {};
 		let busy = false, actionInFlight = false, dirty = false, revision = 0, savedRevision = loaded && loaded.revision;
 		let verificationPending = false, actionPhase = 'idle';
@@ -147,7 +153,7 @@ return view.extend({
 				el('div',{class:'cdw-metric-grid'},metric(role,'ipv4',label + ' IPv4'),metric(role,'ipv6',label + ' IPv6')));
 			states[role] = badge; lineCards[role] = {card,badge}; statusCards[role] = card; lineGrid.appendChild(card);
 		}
-		lineCard('campus','线路 A',true); lineCard('f50','线路 B',false);
+		lineCard('campus',lineNames.campus,true); lineCard('f50',lineNames.f50,false);
 		let lastStatusText = '';
 		function announceStatus(message) {
 			if (message !== lastStatusText) {
@@ -176,16 +182,16 @@ return view.extend({
 				return;
 			}
 			for (const k of ['v4','v6','auth','campus','f50']) {
-				const value = typeof s[k] === 'string' && s[k] || t('暂无数据');
+				const value = typeof s[k] === 'string' && lineText(s[k], lineNames) || t('暂无数据');
 				states[k].textContent = value;
 				states[k].setAttribute('data-state', stateTone(value));
 				statusCards[k].setAttribute('data-state', stateTone(value));
 				if (lineCards[k]) lineCards[k].badge.textContent = value;
 			}
-			announceStatus(typeof s.detail === 'string' && s.detail || t('状态已更新，单个连接的实际出口请查看线路诊断。'));
-			statusMeta.textContent = [s.checked && t(' · 上次线路 A 检测 ') + s.checked,s.updated && t(' · 本页状态读取 ') + s.updated]
+			announceStatus(typeof s.detail === 'string' && lineText(s.detail, lineNames) || t('状态已更新，单个连接的实际出口请查看线路诊断。'));
+			statusMeta.textContent = [s.checked && lineText(t(' · 上次线路 A 检测 '), lineNames) + s.checked,s.updated && t(' · 本页状态读取 ') + s.updated]
 				.filter(v => typeof v === 'string' && v).join('');
-			const strategyMeta = typeof s.detail === 'string' && s.detail || t('已应用 · 仅管理 LAN 转发的新连接');
+			const strategyMeta = typeof s.detail === 'string' && lineText(s.detail, lineNames) || t('已应用 · 仅管理 LAN 转发的新连接');
 			for (const k of ['v4','v6']) strategyCards[k].meta.textContent = strategyMeta + (s.updated ? t(' · 读取时间 · ') + s.updated : '');
 			if (verificationPending) {
 				verificationPending = false;
@@ -196,7 +202,7 @@ return view.extend({
 			if (!q) quotaSummary.textContent = t('流量限额状态等待读取。');
 			else if (q.campus_status === '状态无效' || q.f50_status === '状态无效')
 				quotaSummary.textContent = t('流量限额状态无效，已暂停自动限额切换。请检查路由器上的限额状态文件。');
-			else quotaSummary.textContent = t('%s（路由器本地日期）线路 A 已用 %s / %s MiB，线路 B 已用 %s / %s MiB。线路 A：%s，线路 B：%s。')
+			else quotaSummary.textContent = lineText(t('%s（路由器本地日期）线路 A 已用 %s / %s MiB，线路 B 已用 %s / %s MiB。线路 A：%s，线路 B：%s。'), lineNames)
 				.replace('%s', q.date || t('今日')).replace('%s', q.campus_used_mb || '0')
 				.replace('%s', q.campus_limit_mb === '0' ? t('不限额') : (q.campus_limit_mb || '0'))
 				.replace('%s', q.f50_used_mb || '0').replace('%s', q.f50_limit_mb === '0' ? t('不限额') : (q.f50_limit_mb || '0'))
@@ -391,7 +397,7 @@ return view.extend({
 		controls.quota_auto_switch = input('quota_auto_switch','checkbox', c.quota_auto_switch !== false);
 		const ratio = el('p',{class:'cdw-note cdw-ratio'});
 		const weights = el('div',{class:'cdw-grid'},
-			field(t('线路 A 权重'), controls.campus_weight), field(t('线路 B 权重'), controls.f50_weight));
+			field(lineText(t('线路 A 权重'), lineNames), controls.campus_weight), field(lineText(t('线路 B 权重'), lineNames), controls.f50_weight));
 		const toggleRow = (n,title) => el('label',{class:'cdw-toggle', for:n.id},n,
 			el('span',{class:'cdw-switch','aria-hidden':'true'}),el('span',{class:'cdw-toggle-label'},title));
 		const box = el('fieldset', {class:'cdw-box', 'aria-labelledby':'cdw-settings-title'},
@@ -407,17 +413,23 @@ return view.extend({
 				el('p',{},t('固定模式只使用选中的线路。优先模式只为新连接切换到备用线路，均衡模式按权重分配新连接。已有连接不会迁移，切换公网地址后可能需要重新连接。')))));
 		box.appendChild(block(t('每日流量限额'),
 			toggleRow(controls.quota_auto_switch,t('达到限额后切换新连接')),
-			el('div',{class:'cdw-grid'},field(t('线路 A 额度（MiB/日，0 不限）'),controls.campus_quota_mb),field(t('线路 B 额度（MiB/日，0 不限）'),controls.f50_quota_mb)),
+			el('div',{class:'cdw-grid'},field(lineText(t('线路 A 额度（MiB/日，0 不限）'), lineNames),controls.campus_quota_mb),field(lineText(t('线路 B 额度（MiB/日，0 不限）'), lineNames),controls.f50_quota_mb)),
 			quotaSummary,
 			el('details',{class:'cdw-inline-help'},el('summary',{},t('查看限额说明'),el('span',{class:'cdw-chevron','aria-hidden':'true'},'⌄')),
 				el('p',{},t('限额按路由器本地日期统计每条线路的收发流量。达到额度后只影响新连接，已有连接继续保持。要自动切换到另一条线路，请使用主备或均衡模式。')))));
 		box.appendChild(block(t('线路接口'), el('p',{class:'cdw-section-intro'},t('这里选择两条上联接口，请使用 WAN 或 USB 上联，不要选择 LAN。')),
-			el('div',{class:'cdw-grid'},field(t('线路 A IPv4 接口'),mkIf('campus_iface',t('选择线路 A 接口'))),
-				field(t('线路 B IPv4 接口'),mkIf('f50_iface',t('选择 USB 上联接口'))),
-				field(t('线路 A IPv6 接口'),mkIf('campus_v6',t('未指定'))),
-				field(t('线路 B IPv6 接口'),mkIf('f50_v6',t('未指定')))),
+			el('div',{class:'cdw-grid'},field(lineText(t('线路 A IPv4 接口'), lineNames),mkIf('campus_iface',lineText(t('选择线路 A 接口'), lineNames))),
+				field(lineText(t('线路 B IPv4 接口'), lineNames),mkIf('f50_iface',t('选择 USB 上联接口'))),
+				field(lineText(t('线路 A IPv6 接口'), lineNames),mkIf('campus_v6',t('未指定'))),
+				field(lineText(t('线路 B IPv6 接口'), lineNames),mkIf('f50_v6',t('未指定')))),
 			el('details',{class:'cdw-inline-help'},el('summary',{},t('查看 IPv6 接口说明'),el('span',{class:'cdw-chevron','aria-hidden':'true'},'⌄')),
 				el('p',{},t('IPv6 需要上联提供可用地址和默认路由。主备与均衡还需要两条线路各自具备可用的 NAT66 或前缀配置，插件不会代为开启。')))));
+		controls.campus_name = input('campus_name','text',lineNames.campus,{maxlength:'32',autocomplete:'off'});
+		controls.f50_name = input('f50_name','text',lineNames.f50,{maxlength:'32',autocomplete:'off'});
+		box.appendChild(el('details',{class:'cdw-inline-help cdw-name-settings'},
+			el('summary',{},t('线路显示名称'),el('span',{class:'cdw-chevron','aria-hidden':'true'},'⌄')),
+			el('p',{},t('低频设置。只影响本页面显示，不改变实际接口、出口策略或认证线路。')),
+			el('div',{class:'cdw-grid'},field(lineText(t('线路 A 名称'), lineNames),controls.campus_name,t('留空恢复默认名称。')),field(lineText(t('线路 B 名称'), lineNames),controls.f50_name,t('留空恢复默认名称。')))));
 		controls.portal_ip = input('portal_ip','text',c.portal_ip || '172.18.3.3',{maxlength:'15',inputmode:'decimal'});
 		controls.username = input('username','text',c.username,{maxlength:'128',autocomplete:'off'});
 		controls.interval = input('interval','number',c.interval || 30,{min:'30',max:'3600',step:'1'});
@@ -509,7 +521,7 @@ return view.extend({
 			const a = Number(controls.campus_weight.value), b = Number(controls.f50_weight.value);
 			const pct = Math.round(100 * a / (a + b));
 			ratio.textContent = controls.campus_weight.validity.valid && controls.f50_weight.validity.valid ?
-				t('两条线路都在线时，预计新连接比例为线路 A %s、线路 B %s。').replace('%s', pct + '%').replace('%s', (100 - pct) + '%') : t('权重应为 1 到 100 的整数。');
+				lineText(t('两条线路都在线时，预计新连接比例为线路 A %s、线路 B %s。'), lineNames).replace('%s', pct + '%').replace('%s', (100 - pct) + '%') : t('权重应为 1 到 100 的整数。');
 			pw.disabled = forget.checked;
 			if (forget.checked) pw.value = '';
 			const cfg = readForm();
