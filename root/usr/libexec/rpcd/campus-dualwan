@@ -136,7 +136,7 @@ function devices() {
 		if (!assoc || type(assoc.results)!='array') continue;
 		for (let station in assoc.results) {
 			if (station.authorized===false || type(station.mac)!='string') continue;
-			let lease=leases[tolower(station.mac)];
+			let lease=leases[lc(station.mac)];
 			if (!lease || seen[lease.ip]) continue;
 			let label=textok(lease.name,64) && lease.name!='*' ? lease.name : 'Wi-Fi 设备';
 			seen[lease.ip]=true; push(out,{ip:lease.ip,name:label});

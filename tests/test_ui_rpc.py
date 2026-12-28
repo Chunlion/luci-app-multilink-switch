@@ -242,7 +242,7 @@ if (t('unknown') !== 'unknown') process.exit(3);
                       '跟随全局策略', '当前没有已获取 IPv4 的连接 Wi-Fi 设备'):
             self.assertIn(token, view)
         rpc = APP.read_text()
-        for token in ("'device_rules'", 'function devices()', "assoclist '%J'"):
+        for token in ("'device_rules'", 'function devices()', "assoclist '%J'", 'lc(station.mac)'):
             self.assertIn(token, rpc)
         config = CONFIG.read_text()
         self.assertIn("option device_rules ''", config)
