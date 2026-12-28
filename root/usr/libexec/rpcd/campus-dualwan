@@ -125,7 +125,7 @@ function devices() {
 	let lp=fs.popen("awk 'NF >= 4 { print tolower($2) \"\\t\" $3 \"\\t\" $4 }' /tmp/dhcp.leases 2>/dev/null",'r');
 	if (lp) { let raw=lp.read(32769); lp.close();
 		for (let line in split(raw || '','\n')) {
-			let p=split(line,'\\t');
+			let p=split(line,'\t');
 			if (length(p)>=3 && private4(p[1])) leases[p[0]]={ip:p[1],name:p[2]};
 		}
 	}
