@@ -111,7 +111,7 @@ if (t('unknown') !== 'unknown') process.exit(3);
         self.assertIn("'data-cdw-action-phase': actionPhase", view)
         self.assertIn("verificationPending = true", view)
         self.assertIn("配置已提交，正在验证状态…", view)
-        self.assertIn("配置已应用，状态验证成功。", view)
+        self.assertIn("已收到应用确认，状态刷新成功。", view)
         self.assertIn("配置已提交，但状态验证失败。请点击“刷新状态”确认，或重试应用。", view)
         self.assertIn("保存并应用请求超时，结果未知。请点击“刷新状态”验证，或重试应用。", view)
         self.assertIn("未收到路由器确认；请刷新页面核对设置，或重试应用。", view)
