@@ -322,7 +322,8 @@ policy_block() {
 }
 render() {
     local a=0 b=0
-    printf "# Managed by campus-dualwan. Disable in LuCI to restore.\nconfig globals 'globals'\n\toption mmx_mask '0x3F00'\n\toption source_routing '1'\n"
+    printf "# Managed by campus-dualwan. Disable in LuCI to restore.\nconfig globals 'globals'\n\toption mmx_mask '0x1F00'\n\toption source_routing '1'\n"
+    if [ -x "$ETC/init.d/tailscale" ]; then printf "\tlist rt_table_lookup '52'\n"; fi
     if wants "$m4" campus || wants "$m6" campus; then a=1; fi
     if wants "$m4" f50; then b=1; fi
     iface_block "$c4" 4 "$a" campus; iface_block "$f4" 4 "$b" f50
@@ -330,11 +331,14 @@ render() {
     if wants "$m6" f50; then iface_block "$f6" 6 1 f50; fi
     policy_block 4 "$m4" "$c4" "$f4"; policy_block 6 "$m6" "$c6" "$f6"
 }
-# The upstream stop operation clears tables 1..60 and priorities 1000..3999.
-# Refuse to invoke it if there is another routing owner here (e.g. Tailscale table 52).
+# mwan3 clears tables up to (2^mask_bits - 4) and priorities 1000..3999.
+# A running stock instance still owns the wider range until stopped.
 routing_safe() {
-    local fam allowed=0 specs i n d rules routes
+    local fam allowed=0 specs i n d rules routes limit=28
     "$MW" running >/dev/null 2>&1 && allowed=1
+    if [ "$allowed" = 1 ]; then
+        if stock_config || [ "$(cat "$MWRUN/mmx_mask" 2>/dev/null)" = 0x3f00 ]; then limit=60; fi
+    fi
     for fam in 4 6; do
         specs=''; i=0
         if [ "$allowed" = 1 ]; then
@@ -345,22 +349,26 @@ routing_safe() {
             done
         fi
         rules=$(ip -N -"$fam" rule list) && routes=$(ip -N -"$fam" route show table all) || return 1
-        printf '%s\n' "$rules" | awk -v specs="$specs" -v up="$allowed" '
+        printf '%s\n' "$rules" | awk -v specs="$specs" -v up="$allowed" -v limit="$limit" '
           function hex(s,  k,j,v){s=tolower(s); if(substr(s,1,2)!="0x")return s+0;s=substr(s,3);v=0;for(k=1;k<=length(s);k++){j=index("0123456789abcdef",substr(s,k,1)); if(!j)return -1;v=v*16+j-1}return v}
-          BEGIN{n=split(specs, ss," ");for(i=1;i<=n;i++){split(ss[i],pair,":"); if(pair[1]!="") dev[pair[1]]=pair[2]}}
+          BEGIN{n=split(specs, ss," ");for(i=1;i<=n;i++){split(ss[i],pair,":"); if(pair[1]!="") dev[pair[1]]=pair[2]}
+                suffix=sprintf("/0x%x",(limit+3)*256)}
           {p=$1+0; r=""; for(i=2;i<=NF;i++){if($i=="proto" || $i=="protocol")break; r=r (r?" ":"") $i}
            if(p>=1000 && p<=3999){
              ok=0
-             if(up && p==2061 && (r=="from all fwmark 0x3d00/0x3f00 blackhole" || r=="from all fwmark 0x3d00/0x3f00 6"))ok=1
-             if(up && p==2062 && (r=="from all fwmark 0x3e00/0x3f00 unreachable" || r=="from all fwmark 0x3e00/0x3f00 7"))ok=1
-             for(i in dev){m=sprintf("0x%x/0x3f00",i*256)
+             if(up && (p==2001+limit || p==2002+limit)){
+               prefix=sprintf("from all fwmark 0x%x",(p-2000)*256) suffix
+               if(p==2001+limit && (r==prefix" blackhole" || r==prefix" 6"))ok=1
+               if(p==2002+limit && (r==prefix" unreachable" || r==prefix" 7"))ok=1
+             }
+             for(i in dev){m=sprintf("0x%x",i*256) suffix
                if(p==1000+i && r=="from all iif " dev[i] " lookup " i)ok=1
                if(p==2000+i && r=="from all fwmark " m " lookup " i)ok=1
                if(p==3000+i && (r=="from all fwmark " m " unreachable" || r=="from all fwmark " m " 7"))ok=1}
              if(!ok || seen[p]++)exit 1; next
            }
            for(i=1;i<NF;i++){
-             if(($i=="lookup" || $i=="table") && $(i+1)~/^[0-9]+$/ && $(i+1)>0 && $(i+1)+0<=60)exit 1
+             if(($i=="lookup" || $i=="table") && $(i+1)~/^[0-9]+$/ && $(i+1)>0 && $(i+1)+0<=limit)exit 1
              if($i=="fwmark"){n=split($(i+1),f,"/");mask=n==1?4294967295:hex(f[2]); if(int(mask/256)%64)exit 1}
            }
           }' || return 1
@@ -368,7 +376,7 @@ routing_safe() {
         # managed table. Keep every meaningful route token (metric/proto/scope/
         # onlink/src included), while removing only the table selector and the
         # modifiers mwan3 deliberately strips before replaying a route.
-        printf '%s\n' "$routes" | awk -v specs="$specs" '
+        printf '%s\n' "$routes" | awk -v specs="$specs" -v limit="$limit" -v extra="$(uc mwan3.globals.rt_table_lookup)" '
           function route_key(    i,j,out,has_path) {
             has_path=0
             for (j=1;j<=NF;j++)
@@ -418,7 +426,11 @@ routing_safe() {
             # No selector and explicit main/254 are the main table. Any other
             # selector (including local/default/symbolic tables) is not main.
             if (!has_table || t=="main" || t==254 || t=="254") main[key]++
-            else if (t~/^[0-9]+$/ && t+0>0 && t+0<=60) {
+            else if (limit<52 && extra=="52" && t=="52") {
+                main[key]++
+                if (key ~ /^[0-9.]+ dev tailscale0$/) main[key " scope 253"]++
+            }
+            else if (t~/^[0-9]+$/ && t+0>0 && t+0<=limit) {
                 if (!owned[t]) exit 1
                 # Count per table: each managed table may carry one copy of a
                 # main route, while the same route is valid in multiple tables.
@@ -586,11 +598,11 @@ postcheck() {
         rules=$("$t" -w 2 -t mangle -S mwan3_rules 2>/dev/null) || return 1
         "$t" -w 2 -t mangle -C PREROUTING -j mwan3_hook >/dev/null 2>&1 || return 1
         if [ "$f:$m6" != 6:disabled ]; then mark="-j mwan3_policy_cdw$f"
-        else mark='-j MARK --set-xmark 0x3e00/0x3f00'; fi
+        else mark='-j MARK --set-xmark 0x1e00/0x1f00'; fi
         printf '%s\n' "$rules" | awk -v d="$ld" -v j="$mark" '
             index(" " $0 " "," -i "d" ") && index(" " $0 " "," "j" ") {ok=1}
             END{exit !ok}' || return 1
-        ip -"$f" rule list | grep -F 'fwmark 0x3e00/0x3f00' | grep -q unreachable || return 1
+        ip -"$f" rule list | grep -F 'fwmark 0x1e00/0x1f00' | grep -q unreachable || return 1
     done
 }
 # Only the explicit apply command starts procd. Boot reconciliation runs
@@ -1053,7 +1065,7 @@ status_json() {
                 a='接口身份变化，保护状态未确认，请重新应用'
             fi
             detail=$(cat "$RUN/identity_fault" 2>/dev/null)
-        elif ! guard_identity_matches; then
+        elif [ -e "$RUN/guard" ] && ! guard_identity_matches; then
             v4='接口身份异常，请重新应用'; v6=$v4
             a='接口身份已变化，请重新应用'
             detail='检测到接口身份变化，尚未重新应用'

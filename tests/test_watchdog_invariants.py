@@ -68,8 +68,8 @@ class WatchdogInvariantContracts(WatchdogCharacterization):
         self.cli("apply")
         (self.t / "running").unlink()
         (self.t / "foreign_rules").write_text(
-            "2061: from all fwmark 0x3d00/0x3f00 6\n"
-            "2062: from all fwmark 0x3e00/0x3f00 7\n"
+            "2029: from all fwmark 0x1d00/0x1f00 6\n"
+            "2030: from all fwmark 0x1e00/0x1f00 7\n"
         )
 
         result = self.cli("boot")

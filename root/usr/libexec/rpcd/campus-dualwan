@@ -30,22 +30,6 @@ function revision() {
 	let s=fs.lstat(FILE);
 	return s ? sprintf('%s-%s',s.inode,s.mtime) : '';
 }
-function get() {
-	let guard=guardOpen('ae');
-	if (!guard || !guard.lock('sn')) return fail('正在应用设置，请稍后刷新页面。');
-	if (!privateConfig()) return fail('请确认插件配置属于 root，且仅 root 可读写。');
-	let u=cursor(), o=u.get_all(CFG,'main');
-	if (!o) return fail('缺少校园网插件的配置文件。');
-	let v={};
-	for (let k in fields) {
-		let val=o[k] ?? '';
-		if (k=='enabled' || k=='auto_login') v[k]=(val=='1');
-		else if (k=='interval' || k=='campus_weight' || k=='f50_weight') v[k]=int(val);
-		else v[k]=val;
-	}
-	v.has_password=!!length(o.password ?? '');
-	return {config:v,interfaces:interfaces(u),revision:revision()};
-}
 function status() {
 	let out={}, p=fs.popen(CLI+' status 2>/dev/null','r');
 	if (!p) return {ok:false,error:'无法启动状态检查。'};
@@ -108,6 +92,12 @@ function singleStageFile(s) {
 	let links=s ? (s.nlink ?? s.links) : 0;
 	return !!s && s.type=='file' && links===1;
 }
+function lstatOrMissing(path) {
+	let s=fs.lstat(path);
+	if (s) return s;
+	let err=fs.error();
+	return err && match(err,/(No such file or directory|ENOENT)/) ? null : false;
+}
 function guardArtifact() {
     // GUARD is a private regular lock artifact. lstat is deliberately used
     // before opening so symlinks, directories, FIFOs, and hardlinks fail
@@ -131,11 +121,11 @@ function cleanStage() {
 		if (err=='No such file or directory') return true;
 		return false;
 	}
-	if (root.type!='dir') return false;
+	if (root.type!='directory' && root.type!='dir') return false;
 	let delta=fs.lstat(STAGE+'/delta');
 	if (!delta) {
 		if (fs.error()!='No such file or directory') return false;
-	} else if (delta.type!='dir') return false;
+	} else if (delta.type!='directory' && delta.type!='dir') return false;
 	let deltaCfg=fs.lstat(STAGE+'/delta/'+CFG);
 	if (!deltaCfg) {
 		if (fs.error()!='No such file or directory') return false;
@@ -163,18 +153,28 @@ function cleanStage() {
 	if (current && !fs.unlink(STAGE+'/'+CFG)) return false;
 	return fs.rmdir(STAGE);
 }
-function lstatOrMissing(path) {
-	let s=fs.lstat(path);
-	if (s) return s;
-	let err=fs.error();
-	return err && match(err,/(No such file or directory|ENOENT)/) ? null : false;
+function get() {
+	let guard=guardOpen('ae');
+	if (!guard || !guard.lock('sn')) return fail('正在应用设置，请稍后刷新页面。');
+	if (!privateConfig()) return fail('请确认插件配置属于 root，且仅 root 可读写。');
+	let u=cursor(), o=u.get_all(CFG,'main');
+	if (!o) return fail('缺少校园网插件的配置文件。');
+	let v={};
+	for (let k in fields) {
+		let val=o[k] ?? '';
+		if (k=='enabled' || k=='auto_login') v[k]=(val=='1');
+		else if (k=='interval' || k=='campus_weight' || k=='f50_weight') v[k]=int(val);
+		else v[k]=val;
+	}
+	v.has_password=!!length(o.password ?? '');
+	return {config:v,interfaces:interfaces(u),revision:revision()};
 }
 function clearRpcLock() {
 	// lstat is intentional: a symlink, regular file, or other non-directory
 	// must never turn LOCK+'/pid' into a path outside the lock root.
 	let root=lstatOrMissing(LOCK);
 	if (root===false || root==null) return root===null;
-	if (root.type!='dir') return false;
+	if (root.type!='directory' && root.type!='dir') return false;
 	let pid=lstatOrMissing(LOCK+'/pid');
 	if (pid===false) return false;
 	if (pid && (!singleStageFile(pid) || !fs.unlink(LOCK+'/pid'))) return false;

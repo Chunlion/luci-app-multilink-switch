@@ -93,10 +93,10 @@ set -e
 case "$1" in
  running) test -f "$T/running";;
  start)
-   for f in -4 -6; do ip "$f" rule add pref 2062 fwmark 0x3e00/0x3f00 unreachable; done
+   for f in -4 -6; do ip "$f" rule add pref 2030 fwmark 0x1e00/0x1f00 unreachable; done
    touch "$T/running";;
  stop)
-   for f in -4 -6; do ip "$f" rule del pref 2062; done
+   for f in -4 -6; do ip "$f" rule del pref 2030; done
    rm -f "$T/running";;
 esac
 """)

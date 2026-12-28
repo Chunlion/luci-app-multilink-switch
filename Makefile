@@ -13,7 +13,7 @@ define Package/luci-app-campus-dualwan
   CATEGORY:=LuCI
   SUBMENU:=3. Applications
   TITLE:=Campus Ethernet and F50 USB uplink policies
-  DEPENDS:=+luci-base +rpcd +uci +ubus +ucode +ucode-mod-fs +ucode-mod-uci +jshn +jsonfilter +flock +curl +ca-bundle
+  DEPENDS:=+luci-base +rpcd +uci +ubus +ucode +ucode-mod-fs +ucode-mod-uci +jshn +jsonfilter +flock +coreutils-stat +curl +ca-bundle
   PKGARCH:=all
 endef
 

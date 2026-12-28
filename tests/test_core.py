@@ -30,6 +30,7 @@ uci)
    firewall.@defaults*) readv offload;; firewall.fw.enabled) readv forwarding;; firewall.fw.family) readv family;;
    firewall.zwan.network) echo 'campus f50 c6 f6';; firewall.zwan.masq) echo 1;;
    firewall.zwan.masq6) readv masq6;; firewall.zwan.name|firewall.fw.dest) echo wan;;
+   mwan3.globals.rt_table_lookup) grep -q "rt_table_lookup '52'" "$T/etc/config/mwan3" && echo 52;;
    mwan3.*.family|mwan3.*.enabled) sec=${k#mwan3.}; key=${sec#*.}; sec=${sec%%.*}
       awk -v sec="$sec" -v key="$key" '/^config /{ok=$3=="\047"sec"\047"} ok && $1=="option" && $2==key {gsub(/\047/,"",$3);print $3}' "$T/etc/config/mwan3";;
    *) exit 1;; esac;;
@@ -51,7 +52,12 @@ ip)
  case "$*" in
  '-4 -o addr show scope global') readv addresses; exit 0;;
  *'rule list') if [ -f "$T/running" ]; then
- case "$1" in -N) echo '2061: from all fwmark 0x3d00/0x3f00 6'; echo '2062: from all fwmark 0x3e00/0x3f00 7';; *) echo '2062: from all fwmark 0x3e00/0x3f00 unreachable';; esac; fi
+ if grep -q "mmx_mask '0x3F00'" "$T/etc/config/mwan3"; then
+   echo '2061: from all fwmark 0x3d00/0x3f00 6'
+   echo '2062: from all fwmark 0x3e00/0x3f00 7'
+ else
+   case "$1" in -N) echo '2029: from all fwmark 0x1d00/0x1f00 6'; echo '2030: from all fwmark 0x1e00/0x1f00 7';; *) echo '2030: from all fwmark 0x1e00/0x1f00 unreachable';; esac
+ fi; fi
  readv foreign_rules; exit 0;;
  *'-4 route show table all') readv foreign_tables4; exit 0;;
  *'route show table all') readv foreign_tables; exit 0;;
@@ -73,8 +79,8 @@ iptables|ip6tables)
  -V) echo 'iptables v1.8.10 (nf_tables)';;
  *'-S mwan3_rules') grep -q 'Managed by campus-dualwan' "$T/etc/config/mwan3" && [ -f "$T/running" ] || exit 1
  [ ! -f "$T/postfail" ] || exit 1
- if [ "$fam" = 6 ] && grep -q "use_policy 'unreachable'" "$T/etc/config/mwan3"; then policy='MARK --set-xmark 0x3e00/0x3f00'; else policy=mwan3_policy_cdw$fam; fi
- printf '%s\n' "-A mwan3_rules -i br-lan -m mark --mark 0x0/0x3f00 -j $policy";;
+ if [ "$fam" = 6 ] && grep -q "use_policy 'unreachable'" "$T/etc/config/mwan3"; then policy='MARK --set-xmark 0x1e00/0x1f00'; else policy=mwan3_policy_cdw$fam; fi
+ printf '%s\n' "-A mwan3_rules -i br-lan -m mark --mark 0x0/0x1f00 -j $policy";;
  *'-C PREROUTING -j mwan3_hook') [ -f "$T/running" ];;
  *'-S mwan3_policy_cdw'*) readv weights && exit; echo '-A test -m comment --comment "campus 1 1" -j MARK';;
  esac;;
@@ -184,8 +190,8 @@ class Core(unittest.TestCase):
         foreign_tables = self.t / 'foreign_tables'
         foreign_rules.write_text(
             "1350: from all lookup 90\n"
-            "2061: from all fwmark 0x3d00/0x3f00 6\n"
-            "2062: from all fwmark 0x3e00/0x3f00 7\n"
+            "2029: from all fwmark 0x1d00/0x1f00 6\n"
+            "2030: from all fwmark 0x1e00/0x1f00 7\n"
             "4500: from all fwmark 0x1100/0xff00 lookup 101\n"
         )
         foreign_tables.write_text("100.64.0.0/10 dev tailscale0 table 52\n")
@@ -205,8 +211,30 @@ class Core(unittest.TestCase):
         (self.t/'foreign_rules').write_text("2001: from all fwmark 0x5 lookup 100\n")
         self.cli('apply',False); self.assertFalse((self.t/'running').exists())
     def test_foreign_table(self):
-        (self.t/'foreign_tables').write_text("100.64.0.0/10 dev tailscale0 table 52\n")
+        (self.t/'foreign_tables').write_text("100.64.0.0/10 dev other0 table 28\n")
         self.cli('apply',False); self.assertFalse((self.t/'running').exists())
+    def test_tailscale_table_survives_managed_apply_and_restore(self):
+        (self.t/'etc/init.d').mkdir()
+        service=self.t/'etc/init.d/tailscale'
+        service.touch()
+        service.chmod(0o755)
+        (self.t/'foreign_rules').write_text("5270: from all lookup 52\n")
+        (self.t/'foreign_tables').write_text("100.64.0.1 dev tailscale0 table 52\n")
+        original=self.stock.read_bytes()
+        (self.t/'running').touch()
+        self.cli('apply',False)
+        self.assertEqual(self.stock.read_bytes(),original)
+        (self.t/'running').unlink()
+        self.cli('apply')
+        self.assertIn("mmx_mask '0x1F00'",self.stock.read_text())
+        self.assertIn("rt_table_lookup '52'",self.stock.read_text())
+        (self.t/'foreign_tables4').write_text(
+            "100.64.0.1 dev tailscale0 table 52\n"
+            "100.64.0.1 dev tailscale0 table 2 scope 253\n"
+        )
+        self.cli('apply')
+        self.cli('stop')
+        self.assertEqual(self.stock.read_bytes(),original)
     def test_foreign_mark(self):
         (self.t/'foreign_rules').write_text("4500: from all fwmark 0x1100/0xff00 lookup 101\n")
         self.cli('apply',False)
