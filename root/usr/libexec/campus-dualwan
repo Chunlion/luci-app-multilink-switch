@@ -364,17 +364,66 @@ routing_safe() {
              if($i=="fwmark"){n=split($(i+1),f,"/");mask=n==1?4294967295:hex(f[2]); if(int(mask/256)%64)exit 1}
            }
           }' || return 1
-        # mwan3 copies main-table routes. Refuse unrecognised destinations/nexthops
-        # even inside an interface's usual table ID; never flush someone else's table.
+        # mwan3 copies the sanitized main-table route line verbatim into each
+        # managed table. Keep every meaningful route token (metric/proto/scope/
+        # onlink/src included), while removing only the table selector and the
+        # modifiers mwan3 deliberately strips before replaying a route.
         printf '%s\n' "$routes" | awk -v specs="$specs" '
-          BEGIN{n=split(specs,s," ");for(i=1;i<=n;i++){split(s[i],a,":");owned[a[1]]=1}}
-          NF {t=254; d=""; gw=""; src=""; k=$1
-            if(k~/^(local|broadcast|blackhole|unreachable|prohibit|throw|anycast|multicast)$/)k=k " " $2
-            for(i=1;i<NF;i++){if($i=="table")t=$(i+1);if($i=="dev")d=$(i+1);if($i=="via")gw=$(i+1);if($i=="from")src=$(i+1)}
-            key=k "|" d "|" gw "|" src
-            if(t==254 || t=="main")main[key]=1
-            else if(t~/^[0-9]+$/ && t+0>0 && t+0<=60){if(!owned[t])exit 1; used[key]=1}}
-          END{for(k in used)if(!main[k])exit 1}' || return 1
+          function route_key(    i,j,out,has_path) {
+            has_path=0
+            for (j=1;j<=NF;j++)
+                if ($j=="via" || $j=="dev") has_path=1
+            out=""
+            for (i=1;i<=NF;i++) {
+                if ($i=="table" && i<NF && $(i+1)~/^(main|default|[0-9]+)$/) {
+                    i++
+                    continue
+                }
+                if ($i=="offload" || $i=="dead" || $i=="linkdown") continue
+                if (($i=="expires" || $i=="error") && i<NF) {
+                    i++
+                    continue
+                }
+                if ($i=="nhid" && has_path && i<NF) {
+                    i++
+                    continue
+                }
+                out=out (out?" ":"") $i
+            }
+            return out
+          }
+          BEGIN {
+            n=split(specs,s," ")
+            for (i=1;i<=n;i++) {
+                split(s[i],a,":")
+                if (a[1]!="") owned[a[1]]=1
+            }
+          }
+          NF {
+            t=254
+            for (i=1;i<NF;i++) {
+                if ($i=="table" && $(i+1)~/^(main|default|[0-9]+)$/) {
+                    t=$(i+1)
+                    break
+                }
+            }
+            key=route_key()
+            if (key=="") exit 1
+            if (t==254 || t=="main") main[key]++
+            else if (t~/^[0-9]+$/ && t+0>0 && t+0<=60) {
+                if (!owned[t]) exit 1
+                # Count per table: each managed table may carry one copy of a
+                # main route, while the same route is valid in multiple tables.
+                used[t SUBSEP key]++
+            }
+          }
+          END {
+            for (pair in used) {
+                split(pair,parts,SUBSEP)
+                key=parts[2]
+                if (!main[key] || used[pair] > main[key]) exit 1
+            }
+          }' || return 1
     done
 }
 # nft normalises rule syntax when listing a table. Compare its own stateless
