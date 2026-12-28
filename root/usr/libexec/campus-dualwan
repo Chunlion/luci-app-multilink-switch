@@ -441,6 +441,20 @@ guard_owned() {
         [ -s "$RUN/guard" ] && [ -s "$RUN/guard.live" ] &&
         nft -s list table inet campus_dualwan 2>/dev/null | cmp -s - "$RUN/guard.live"
 }
+# Capture nft output only when the producer itself succeeds. The temporary is
+# created with noclobber/umask so a raced symlink or hardlink is rejected.
+nft_snapshot() {
+    local path=$1 rc
+    [ -n "$path" ] || return 1
+    safe_remove "$path" || return 1
+    ( set -C; umask 077; nft -s list table inet campus_dualwan >"$path" 2>/dev/null )
+    rc=$?
+    if [ "$rc" -ne 0 ] || ! regular_artifact "$path" || [ ! -s "$path" ]; then
+        safe_remove "$path" 2>/dev/null || :
+        return 1
+    fi
+    return 0
+}
 guard_set() {
     # Install a transaction/selection guard only on LAN forwarding out the two managed
     # uplinks. Scope excludes router OUTPUT and wireless/LAN device configuration.
@@ -476,8 +490,7 @@ guard_set() {
         }
     fi
     if [ -s "$file" ]; then
-        if ! nft -s list table inet campus_dualwan | private_write "$RUN/guard.live.new" ||
-           [ ! -s "$RUN/guard.live.new" ]; then
+        if ! nft_snapshot "$RUN/guard.live.new"; then
             safe_remove_all "$RUN/guard.new" "$RUN/guard.live.new" "$RUN/batch"
             # Reinstall the previously proven table when possible. If this
             # recovery itself fails, mark the state unknown and remain blocked.
@@ -892,8 +905,7 @@ quarantine_identity() {
         identity_fault_mark
         return 1
     }
-    if ! nft -s list table inet campus_dualwan | private_write "$RUN/guard.live.new" ||
-       [ ! -s "$RUN/guard.live.new" ]; then
+    if ! nft_snapshot "$RUN/guard.live.new"; then
         safe_remove_all "$RUN/quarantine.batch" "$RUN/guard.live.new"
         identity_fault_mark
         return 1
