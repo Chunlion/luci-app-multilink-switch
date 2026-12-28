@@ -83,6 +83,9 @@ elif cmd=="curl":
         Path(lookup('--dump-header')).write_text('HTTP/1.1 302 Found\r\nLocation: '+S.get("redir","http://172.18.3.3/")+'\r\n')
         Path(lookup('--output')).write_text("safe")
         code=S.get("probe_code",302)
+    elif url=="http://172.18.3.3/a41.js":
+        Path(lookup('--output')).write_text(S['client'])
+        code=200
     elif "--data-binary" in args:
         assert url in ('http://172.18.3.3/0.htm','http://172.18.3.3/a30.htm')
         body=sys.stdin.buffer.read()
@@ -91,7 +94,7 @@ elif cmd=="curl":
         code=S.get("post_code",200)
     else:
         assert url in ('http://172.18.3.3/','http://172.18.3.3/a30.htm','http://172.18.3.3/0.htm')
-        Path(lookup('--output')).write_text(S['form'])
+        Path(lookup('--output')).write_text(S.get('entry',S['form']) if url.endswith('/') else S['form'])
         Path(lookup('--dump-header')).write_text('Content-Type: text/html; charset='+S.get("charset","UTF-8")+'\r\n')
         code=200
     print("\nCDW:"+str(code),end="")
@@ -151,6 +154,21 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.run_auth(),0)
         posts=self.got("posts"); self.assertEqual(len(posts),1)
         self.assertEqual(urllib.parse.parse_qs(posts[0]),{'DDDDD':[USER],'upass':[PASSWORD],'0MKKey':['宣州Login']})
+    def test_drcom_desktop_login(self):
+        entry='<!--Dr.COMWebLoginID_0.htm--><a href="0.htm">PC</a>'
+        form=('<script src="a41.js"></script><form name="form1" method="post" action="" onSubmit="return ee()">'
+              '<input name="DDDDD"><input type="password" name="upass"><input name="0MKKey"></form>'
+              '<form name="f0" method="post" action=""><input name="0MKKey" value="123456"></form>')
+        options=dict(entry=entry,form=form,charset='gbk')
+        self.assertEqual(self.run_auth(client="ps=0;",**options),11)
+        self.assertNotIn("password",self.got("reads"))
+        self.assertFalse(self.got("posts"))
+        self.assertEqual(self.run_auth(client="ps=1;pid='4';calg='09123456';\r\n",**options),0)
+        digest=hashlib.md5(('4'+PASSWORD+'09123456').encode()).hexdigest()
+        self.assertEqual(len(self.got("posts")),1)
+        self.assertEqual(urllib.parse.parse_qs(self.got("posts")[0],keep_blank_values=True),{
+            'DDDDD':[USER],'upass':[digest+'091234564'],'0MKKey':['123456'],
+            'R1':['0'],'R2':['1'],'para':['00'],'v6ip':['']})
     def test_probe_timeout_is_not_auth(self):
         self.assertEqual(self.run_auth(dead_probe=True),11);self.assertFalse(self.got("posts"))
     def test_generic_ok_is_not_auth(self):

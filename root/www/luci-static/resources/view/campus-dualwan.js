@@ -380,7 +380,7 @@ return view.extend({
 			}
 			const interfacesReady = !!cfg.campus_iface && !!cfg.f50_iface && cfg.campus_iface !== cfg.f50_iface;
 			loginButton.disabled = actionInFlight || dirty || !enabled || !interfacesReady || (cfg.mode4 === 'f50' && !wants6('campus'));
-			const loginReason = actionInFlight ? t('认证请求进行中…') : dirty ? t('请先保存当前配置。') : !enabled ? t('请先启用双线路管理。') : !cfg.campus_iface || !cfg.f50_iface ? t('请先选择校园网和 F50 两条上联接口。') : !interfacesReady ? t('校园网和 F50 不能使用同一个接口。') : (cfg.mode4 === 'f50' && !wants6('campus')) ? t('选择 F50 出口前，请先配置校园网 IPv6 接口。') : '';
+			const loginReason = actionInFlight ? t('认证请求进行中…') : dirty ? t('请先保存当前配置。') : !enabled ? t('请先启用双线路管理。') : !cfg.campus_iface || !cfg.f50_iface ? t('请先选择校园网和 F50 两条上联接口。') : !interfacesReady ? t('校园网和 F50 不能使用同一个接口。') : (cfg.mode4 === 'f50' && !wants6('campus')) ? t('当前只使用 F50。选择包含校园网的出口策略并保存后，才能手动认证。') : '';
 			if (loginReason) { loginHint.textContent = loginReason; loginHint.removeAttribute('hidden'); } else { loginHint.textContent = ''; loginHint.setAttribute('hidden', 'true'); }
 			undo.disabled = actionInFlight || !dirty;
 			save.disabled = actionInFlight || (!dirty && !enabled);
