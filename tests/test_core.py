@@ -497,4 +497,12 @@ class RouteAttributeContracts(unittest.TestCase):
             'proto dhcp scope global src 192.168.0.99 table 2'
         )
 
+    def test_duplicate_route_in_managed_table_refused(self):
+        self._assert_route_attribute_variant_refused(
+            'default via 192.168.0.1 dev eth1 metric 20 '
+            'proto dhcp scope global src 192.168.0.2 table 2\n'
+            'default via 192.168.0.1 dev eth1 metric 20 '
+            'proto dhcp scope global src 192.168.0.2 table 2'
+        )
+
 if __name__ == '__main__': unittest.main()
