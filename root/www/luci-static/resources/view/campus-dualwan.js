@@ -9,6 +9,7 @@ const api = (method, params) => rpc.declare({
 const getConfig = api('get'), getStatus = api('status'), getProbe = api('probe');
 const applyConfig = api('apply', ['config', 'password_action', 'password', 'revision']), login = api('login');
 const STATUS_TIMEOUT_MS = 8000, PROBE_TIMEOUT_MS = 30000, ACTION_TIMEOUT_MS = 15000, PROBE_REFRESH_MS = 15 * 60 * 1000;
+const VIEW_ASSET_VERSION = '0.1.0-r10';
 let activeCleanup = null;
 function withTimeout(promise, timeoutMs) {
 	let timer;
@@ -102,7 +103,7 @@ return view.extend({
 				el('li', {}, t('在“网络 → 接口”确认两条线路对应不同的逻辑接口，且不要选择 LAN。')),
 				el('li', {}, t('先启用单线路并确认状态，再切换到主备或均衡。')),
 				el('li', {}, t('IPv6 双线需事先具备 NAT66 和各自默认路由，插件不会代开。'))));
-		const stylesheet = el('link', {rel:'stylesheet', href:L.resource('view/campus-dualwan.css')});
+		const stylesheet = el('link', {rel:'stylesheet', href:L.resource('view/campus-dualwan.css', '?v=' + VIEW_ASSET_VERSION)});
 		document.head.appendChild(stylesheet);
 		const root = el('div', {'class':'cdw', 'data-cdw-action-phase': actionPhase},
 			el('header', {class:'cdw-header'},
