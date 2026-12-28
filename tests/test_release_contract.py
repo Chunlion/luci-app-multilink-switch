@@ -89,17 +89,17 @@ class ReleaseContract(unittest.TestCase):
 
 
     def test_every_job_has_a_bounded_timeout(self):
-        jobs_root = re.split(r"(?m)^jobs:\\s*$", self.workflow, maxsplit=1)
+        jobs_root = re.split(r"(?m)^jobs:\s*$", self.workflow, maxsplit=1)
         self.assertEqual(len(jobs_root), 2, "workflow must declare jobs")
         jobs = re.findall(
-            r"(?ms)^  ([A-Za-z0-9_-]+):\\n(.*?)(?=^  [A-Za-z0-9_-]+:\\n|\\Z)",
+            r"(?ms)^  ([A-Za-z0-9_-]+):\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
             jobs_root[1],
         )
         self.assertGreaterEqual(len(jobs), 1)
         for name, block in jobs:
             self.assertRegex(
                 block,
-                r"(?m)^    timeout-minutes:\\s+[1-9][0-9]*\\s*$",
+                r"(?m)^    timeout-minutes:\s+[1-9][0-9]*\s*$",
                 msg=f"job {name} must have timeout-minutes",
             )
 
