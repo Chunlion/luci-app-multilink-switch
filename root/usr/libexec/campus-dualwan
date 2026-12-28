@@ -406,10 +406,10 @@ routing_safe() {
           NF {
             t=254
             has_table=0
-            for (i=1;i<NF;i++) {
-                if ($i=="table" && i<NF) {
-                    t=$(i+1)
+            for (i=1;i<=NF;i++) {
+                if ($i=="table") {
                     has_table=1
+                    t=(i<NF) ? $(i+1) : ""
                     break
                 }
             }
