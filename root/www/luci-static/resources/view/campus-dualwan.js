@@ -356,7 +356,6 @@ return view.extend({
 		refreshProbe(false);
 		if (ro) { root.appendChild(el('p',{},t('当前账号只能查看状态。'))); addPoll(); return root; }
 		const form = el('form', {autocomplete:'off'});
-		const box = el('fieldset', {class:'cdw-box'}, el('legend', {class:'cdw-legend'}, t('双线路管理设置')));
 		['enabled','auto_login'].forEach(k => { controls[k] = input(k,'checkbox',c[k]); });
 		controls.mode4 = sel('mode4',modes,c.mode4);
 		controls.mode6 = sel('mode6',[['disabled',t('阻止受管 LAN 使用 IPv6 外网')]].concat(modes),c.mode6);
@@ -375,9 +374,12 @@ return view.extend({
 			field(t('校园网权重'), controls.campus_weight), field(t('F50 权重'), controls.f50_weight));
 		const toggleRow = (n,title) => el('label',{class:'cdw-toggle', for:n.id},n,
 			el('span',{class:'cdw-switch','aria-hidden':'true'}),el('span',{class:'cdw-toggle-label'},title));
+		const box = el('section', {class:'cdw-box', 'aria-labelledby':'cdw-settings-title'},
+			el('div',{class:'cdw-box-head'},
+				el('h2',{class:'cdw-legend',id:'cdw-settings-title'},t('双线路管理设置')),
+				toggleRow(controls.enabled,t('启用双线路管理'))));
 		box.appendChild(block(t('出口策略'),
 			el('p',{class:'cdw-section-intro'},t('选择 IPv4 和 IPv6 的出口方式。')),
-			toggleRow(controls.enabled,t('启用双线路管理')),
 			el('div',{class:'cdw-grid'},
 				field(t('IPv4 出口'),controls.mode4), field(t('IPv6 出口'),controls.mode6)),
 			weights, ratio,
