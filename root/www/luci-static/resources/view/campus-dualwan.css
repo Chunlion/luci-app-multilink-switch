@@ -133,6 +133,13 @@ html, body { overflow-x: clip; }
 .cdw .cdw-inline-help { margin-top: 14px; padding: 0 13px; background: var(--cdw-surface-soft); }
 .cdw .cdw-inline-help summary { min-height: 44px; color: var(--cdw-muted); font-size: 14px; }
 .cdw .cdw-inline-help p { margin-bottom: 12px; font-size: 14px; }
+.cdw .cdw-device-rule-list { display: grid; gap: 10px; margin: 14px 0 12px; }
+.cdw .cdw-device-rule { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, .65fr); align-items: end; gap: 14px; padding: 13px; border: 1px solid var(--cdw-divider); border-radius: var(--cdw-radius-sm); background: var(--cdw-surface); }
+.cdw .cdw-device-rule-head { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
+.cdw .cdw-device-rule-head strong { overflow-wrap: anywhere; }
+.cdw .cdw-device-rule-head small { color: var(--cdw-muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.cdw .cdw-device-rule .cdw-field { gap: 5px; }
+.cdw .cdw-device-rule .cdw-field > label { color: var(--cdw-muted); font-size: 13px; }
 .cdw .cdw-ratio { margin: 12px 0; color: var(--cdw-muted); font-variant-numeric: tabular-nums; }
 .cdw .cdw-boundary { margin: 14px 0 0; padding: 11px 13px; border: 1px solid var(--cdw-divider); border-radius: var(--cdw-radius-sm); background: var(--cdw-surface-soft); color: var(--cdw-muted); }
 .cdw .cdw-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--cdw-divider); }
@@ -161,6 +168,7 @@ html, body { overflow-x: clip; }
 	.cdw .cdw-block, .cdw .cdw-box { padding: 18px; }
 	.cdw .cdw-box-head { align-items: flex-start; flex-direction: column; gap: 12px; padding-bottom: 16px; }
 	.cdw .cdw-strategy-grid, .cdw .cdw-line-grid, .cdw .cdw-grid, .cdw .cdw-metric-grid { grid-template-columns: minmax(0, 1fr); }
+	.cdw .cdw-device-rule { grid-template-columns: minmax(0, 1fr); gap: 10px; }
 	.cdw .cdw-line-card { padding: 15px; }
 	.cdw .cdw-line-card-head { align-items: flex-start; flex-direction: column; }
 	.cdw .cdw-line-badges { justify-content: flex-start; }

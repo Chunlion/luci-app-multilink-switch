@@ -8,9 +8,9 @@ const STAGE='/etc/config/.campus-dualwan-stage', LOCK='/var/lock/campus-dualwan-
 const GUARD='/var/lock/campus-dualwan-rpc.guard', CLI='/usr/libexec/campus-dualwan';
 const fields=['enabled','auto_login','mode4','mode6','campus_iface','f50_iface',
 	'campus_v6','f50_v6','campus_weight','f50_weight','campus_quota_mb','f50_quota_mb',
-	'quota_auto_switch','interval','portal_ip','username','campus_name','f50_name'];
+	'quota_auto_switch','interval','portal_ip','username','campus_name','f50_name','device_rules'];
 const modes=['campus','f50','campus_first','f50_first','balance'];
-const verbs={get:{},status:{},probe:{},apply:{config:{},password_action:'',password:'',revision:''},login:{}};
+const verbs={get:{},status:{},probe:{},devices:{},apply:{config:{},password_action:'',password:'',revision:''},login:{}};
 const fail=(msg)=>({ok:false,message:msg});
 const ok=(msg)=>({ok:true,message:msg});
 function interfaces(u) {
@@ -93,6 +93,57 @@ function private4(s) {
 	for (let b in a) if (!match(b,/^(0|[1-9][0-9]{0,2})$/) || int(b)>255) return false;
 	return a[0]=='10' || (a[0]=='192' && a[1]=='168') || (a[0]=='172' && +a[1]>=16 && +a[1]<=31);
 }
+function deviceRuleList(raw) {
+	let out=[], seen={};
+	if (type(raw)!='string' || !length(raw)) return out;
+	for (let item in split(raw,';')) {
+		let pair=split(item,'|');
+		if (length(pair)!=2 || !private4(pair[0]) || index(['campus','f50'],pair[1])<0 || seen[pair[0]]) continue;
+		seen[pair[0]]=true; push(out,{ip:pair[0],line:pair[1]});
+	}
+	return out;
+}
+function deviceRuleValue(list) {
+	let raw='', count=0;
+	if (type(list)!='array') return raw;
+	for (let rule in list) {
+		if (count++) raw+=';';
+		raw+=rule.ip+'|'+rule.line;
+	}
+	return raw;
+}
+function commandJson(command,maxlen) {
+	let p=fs.popen(command,'r');
+	if (!p) return null;
+	let raw=p.read(maxlen+1), ret=p.close();
+	if (ret!==0 || raw==null || length(raw)>maxlen) return null;
+	try { return json(raw); } catch (_) { return null; }
+}
+function devices() {
+	let wifi=commandJson("ubus call iwinfo devices '{}' 2>/dev/null",65536), leases={};
+	if (!wifi || type(wifi.devices)!='array') return fail('无法读取 Wi-Fi 设备。');
+	let lp=fs.popen("awk 'NF >= 4 { print tolower($2) \"\\t\" $3 \"\\t\" $4 }' /tmp/dhcp.leases 2>/dev/null",'r');
+	if (lp) { let raw=lp.read(32769); lp.close();
+		for (let line in split(raw || '','\n')) {
+			let p=split(line,'\\t');
+			if (length(p)>=3 && private4(p[1])) leases[p[0]]={ip:p[1],name:p[2]};
+		}
+	}
+	let out=[], seen={};
+	for (let device in wifi.devices) {
+		if (type(device)!='string' || !match(device,/^[A-Za-z0-9_.-]{1,15}$/)) continue;
+		let assoc=commandJson(sprintf('ubus call iwinfo assoclist %J 2>/dev/null',{device:device}),131072);
+		if (!assoc || type(assoc.results)!='array') continue;
+		for (let station in assoc.results) {
+			if (station.authorized===false || type(station.mac)!='string') continue;
+			let lease=leases[tolower(station.mac)];
+			if (!lease || seen[lease.ip]) continue;
+			let label=textok(lease.name,64) && lease.name!='*' ? lease.name : 'Wi-Fi 设备';
+			seen[lease.ip]=true; push(out,{ip:lease.ip,name:label});
+		}
+	}
+	return {ok:true,devices:out};
+}
 function check(v,action,pw) {
 	if (type(v)!='object' || length(keys(v))!=length(fields)) return '配置字段不完整，请刷新页面。';
 	for (let k in fields) if (!(k in v)) return '配置包含未知字段，请刷新页面。';
@@ -107,6 +158,13 @@ function check(v,action,pw) {
 		if (type(v[k])!='int' || v[k]<0 || v[k]>1048576) return '每日流量限额应为 0–1048576 MiB，0 表示不限额。';
 	for (let k in ['campus_name','f50_name'])
 		if (!textok(v[k],32)) return '线路显示名称不能超过 32 个字符，且不能包含控制字符。';
+	if (type(v.device_rules)!='array' || length(v.device_rules)>32) return '按设备出口最多配置 32 条 IPv4 规则。';
+	let deviceIps={};
+	for (let rule in v.device_rules) {
+		if (type(rule)!='object' || !private4(rule.ip) || index(['campus','f50'],rule.line)<0 || deviceIps[rule.ip])
+			return '按设备出口规则无效，请检查 IPv4 地址和线路。';
+		deviceIps[rule.ip]=true;
+	}
 	if (!private4(v.portal_ip)) return '请输入线路 A 认证服务器的私有 IPv4 地址。';
 	if (!textok(v.username,128) || !textok(pw,256) || index(['keep','set','clear'],action)<0 ||
 	    (action=='set') != !!length(pw)) return '账号或密码设置无效。';
@@ -208,6 +266,7 @@ function get() {
 		else if (k=='campus_quota_mb' || k=='f50_quota_mb') v[k]=(val==='' ? 0 : int(val));
 		else if (k=='interval' || k=='campus_weight' || k=='f50_weight') v[k]=int(val);
 		else if (k=='quota_auto_switch') v[k]=(val==='' || val=='1');
+		else if (k=='device_rules') v[k]=deviceRuleList(val);
 		else v[k]=val;
 	}
 	v.has_password=!!length(o.password ?? '');
@@ -225,6 +284,7 @@ function clearRpcLock() {
 	return fs.rmdir(LOCK);
 }
 function optionValue(v) {
+	if (type(v)=='array') return deviceRuleValue(v);
 	return type(v)=='bool'?(v?'1':'0'):sprintf('%s',v);
 }
 function changed(o,v,action,pw) {
@@ -319,6 +379,7 @@ function main() {
 	if (ARGV[1]=='get') return get();
 	if (ARGV[1]=='status') return status();
 	if (ARGV[1]=='probe') return probe();
+	if (ARGV[1]=='devices') return devices();
 	if (ARGV[1]=='login') {
 		return system(CLI+' login >/dev/null 2>&1')===0 ? ok('已请求检查线路 A 认证，请查看状态。') : fail('未开始认证，请检查已应用的线路和账号设置。');
 	}

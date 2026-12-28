@@ -25,7 +25,7 @@ BASE = dict(enabled=True, auto_login=True, mode4='campus_first', mode6='disabled
             campus_iface='campus', f50_iface='wwan', campus_v6='', f50_v6='',
             campus_weight=1, f50_weight=1, campus_quota_mb=0, f50_quota_mb=0,
             quota_auto_switch=True, interval=30, portal_ip='172.18.3.3', username='student',
-            campus_name='校园网', f50_name='F50')
+            campus_name='校园网', f50_name='F50', device_rules=[])
 BACKEND = """#!/bin/sh
 case "$1" in
 status) [ ! -e /tmp/status-fail ] || exit 7; echo '{"v4":"campus","v6":"blocked","auth":"未检测","detail":"fixture","updated":"now","password":"do-not-return","quota":{"date":"2026-12-28","campus_limit_mb":"0","f50_limit_mb":"0","campus_used_mb":"0.00","f50_used_mb":"0.00","campus_status":"使用中","f50_status":"使用中","auto_switch":"1"}}';;
@@ -54,6 +54,7 @@ class ViewContract(unittest.TestCase):
             '线路接口', '线路 A 认证', '立即检查并认证', '撤销修改',
             '保存并应用', '清除已保存的密码', '线路 A 权重', '线路 B 权重',
             '线路显示名称', '低频设置。只影响本页面显示，不改变实际接口、出口策略或认证线路。',
+            '按设备选择 IPv4 出口', '跟随全局策略',
             'IPv4 出口', 'IPv6 出口', '当前账号只能查看状态。', '测试线路延迟',
 			'流量限额状态无效，已暂停自动限额切换。请检查路由器上的限额状态文件。',
         ):
@@ -142,7 +143,7 @@ if (t('unknown') !== 'unknown') process.exit(3);
     def test_scoped_acl_and_menu(self):
         acl = json.loads((PROJ/'root/usr/share/rpcd/acl.d/luci-app-campus-dualwan.json').read_text())
         rule = acl['luci-app-campus-dualwan']
-        self.assertEqual(rule['read'], {'ubus':{'campus-dualwan':['status','probe']}})
+        self.assertEqual(rule['read'], {'ubus':{'campus-dualwan':['status','probe','devices']}})
         self.assertEqual(rule['write'], {'ubus':{'campus-dualwan':['get','apply','login']}})
         menu = json.loads((PROJ/'root/usr/share/luci/menu.d/luci-app-campus-dualwan.json').read_text())
         self.assertIn('admin/network/campus-dualwan', menu)
@@ -234,6 +235,17 @@ if (t('unknown') !== 'unknown') process.exit(3);
         config = CONFIG.read_text()
         self.assertIn("option campus_name '校园网'", config)
         self.assertIn("option f50_name 'F50'", config)
+
+    def test_device_rule_contract(self):
+        view = VIEW.read_text()
+        for token in ('getDevices', 'device_rules', 'cdw-device-settings', 'cdw-device-rule-list',
+                      '跟随全局策略', '当前没有已获取 IPv4 的连接 Wi-Fi 设备'):
+            self.assertIn(token, view)
+        rpc = APP.read_text()
+        for token in ("'device_rules'", 'function devices()', 'ubus call iwinfo assoclist'):
+            self.assertIn(token, rpc)
+        config = CONFIG.read_text()
+        self.assertIn("option device_rules ''", config)
 
 
 @unittest.skipUnless(ROOTFS and shutil.which('bwrap'), 'set OPENWRT_ROOTFS to enable isolated rpcd tests')
@@ -329,6 +341,10 @@ class NativeRpc(unittest.TestCase):
         self.assertEqual(self.conffile.read_bytes(),before)
         self.assertIsNone(self.call('get')['config'].get('password'))
         for opts in [dict(f50_name='x' * 33), dict(campus_name='线路\nA')]:
+            self.assertFalse(self.apply(**opts)['ok'], opts)
+        for opts in [dict(device_rules=[{'ip':'192.168.6.142','line':'campus'}, {'ip':'192.168.6.142','line':'f50'}]),
+                     dict(device_rules=[{'ip':'127.0.0.1','line':'campus'}]),
+                     dict(device_rules=[{'ip':'192.168.6.142','line':'balance'}])]:
             self.assertFalse(self.apply(**opts)['ok'], opts)
     @unittest.skipUnless(os.environ.get('CDW_UBUS_TESTS')=='1', 'requires sandbox permission for local AF_UNIX sockets')
     def test_real_ubus_dispatch(self):

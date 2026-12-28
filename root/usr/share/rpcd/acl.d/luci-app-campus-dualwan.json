@@ -1,7 +1,7 @@
 {
   "luci-app-campus-dualwan": {
     "description": "View or manage campus and 线路 B uplink policies",
-    "read": { "ubus": { "campus-dualwan": [ "status", "probe" ] } },
+    "read": { "ubus": { "campus-dualwan": [ "status", "probe", "devices" ] } },
     "write": { "ubus": { "campus-dualwan": [ "get", "apply", "login" ] } }
   }
 }

@@ -6,10 +6,10 @@
 const api = (method, params) => rpc.declare({
 	object: 'campus-dualwan', method: method, params: params || [], reject: true
 });
-const getConfig = api('get'), getStatus = api('status'), getProbe = api('probe');
+const getConfig = api('get'), getStatus = api('status'), getProbe = api('probe'), getDevices = api('devices');
 const applyConfig = api('apply', ['config', 'password_action', 'password', 'revision']), login = api('login');
 const STATUS_TIMEOUT_MS = 8000, PROBE_TIMEOUT_MS = 30000, ACTION_TIMEOUT_MS = 15000, PROBE_REFRESH_MS = 15 * 60 * 1000;
-const VIEW_ASSET_VERSION = '0.1.0-r11';
+const VIEW_ASSET_VERSION = '0.1.0-r12';
 const DEFAULT_LINE_NAMES = {campus:'校园网', f50:'F50'};
 let activeCleanup = null;
 function withTimeout(promise, timeoutMs) {
@@ -76,7 +76,10 @@ function probeTone(item) {
 
 return view.extend({
 	load() {
-		return Promise.all([L.hasViewPermission() === true ? withTimeout(getConfig(), STATUS_TIMEOUT_MS).catch(error => ({__timedOut: isTimeout(error)})) : null, withTimeout(getStatus(), STATUS_TIMEOUT_MS).catch(() => null)]);
+		const canManage = L.hasViewPermission() === true;
+		return Promise.all([canManage ? withTimeout(getConfig(), STATUS_TIMEOUT_MS).catch(error => ({__timedOut: isTimeout(error)})) : null,
+			withTimeout(getStatus(), STATUS_TIMEOUT_MS).catch(() => null),
+			canManage ? withTimeout(getDevices(), STATUS_TIMEOUT_MS).catch(() => null) : null]);
 	},
 	handleSaveApply: null, handleSave: null, handleReset: null,
 	unload() {
@@ -89,9 +92,12 @@ return view.extend({
 		const ro = L.hasViewPermission() !== true;
 		if (!ro && (!loaded || !loaded.config || !Array.isArray(loaded.interfaces)))
 			return el('p', {class:'alert-message error'}, loaded && loaded.__timedOut ? t('设置读取超时，请刷新重试。') : (loaded && loaded.message) || t('未能读取双线路设置。请确认插件和 rpcd 已加载。'));
-		const c = ro ? {} : Object.assign({campus_name:DEFAULT_LINE_NAMES.campus, f50_name:DEFAULT_LINE_NAMES.f50}, loaded.config);
+		const c = ro ? {} : Object.assign({campus_name:DEFAULT_LINE_NAMES.campus, f50_name:DEFAULT_LINE_NAMES.f50, device_rules:[]}, loaded.config);
 		const lineNames = {campus:c.campus_name || DEFAULT_LINE_NAMES.campus, f50:c.f50_name || DEFAULT_LINE_NAMES.f50};
 		const names = ro ? [] : loaded.interfaces.filter(s => typeof s === 'string');
+		const deviceData = data[2];
+		const deviceCatalog = !ro && deviceData && Array.isArray(deviceData.devices) ? deviceData.devices.filter(d => d && typeof d.ip === 'string' && typeof d.name === 'string') : [];
+		const savedDeviceRules = !ro && Array.isArray(c.device_rules) ? c.device_rules.filter(r => r && typeof r.ip === 'string' && (r.line === 'campus' || r.line === 'f50')) : [];
 		const modes = [
 			['campus', lineText(t('仅使用线路 A'), lineNames)], ['f50', lineText(t('仅使用线路 B'), lineNames)],
 			['campus_first', lineText(t('线路 A 优先，断线切到线路 B'), lineNames)], ['f50_first', lineText(t('线路 B 优先，断线切到线路 A'), lineNames)],
@@ -430,6 +436,31 @@ return view.extend({
 			el('summary',{},t('线路显示名称'),el('span',{class:'cdw-chevron','aria-hidden':'true'},'⌄')),
 			el('p',{},t('低频设置。只影响本页面显示，不改变实际接口、出口策略或认证线路。')),
 			el('div',{class:'cdw-grid'},field(lineText(t('线路 A 名称'), lineNames),controls.campus_name,t('留空恢复默认名称。')),field(lineText(t('线路 B 名称'), lineNames),controls.f50_name,t('留空恢复默认名称。')))));
+		const deviceRows = [], deviceByIp = {}, savedByIp = {};
+		for (const device of deviceCatalog) if (!deviceByIp[device.ip]) deviceByIp[device.ip] = device;
+		for (const rule of savedDeviceRules) if (!savedByIp[rule.ip]) savedByIp[rule.ip] = rule;
+		const deviceList = el('div',{class:'cdw-device-rule-list'});
+		const deviceDetails = el('details',{class:'cdw-inline-help cdw-device-settings'},
+			el('summary',{},t('按设备选择 IPv4 出口'),el('span',{class:'cdw-chevron','aria-hidden':'true'},'⌄')),
+			el('p',{},t('低频设置。只为选中的设备固定 IPv4 出口，未选择的设备继续跟随全局策略。设备列表来自当前连接到 Wi-Fi 且已获取 DHCP IPv4 的终端，刷新页面更新。')),
+			deviceList);
+		const deviceLineChoices = [['',t('跟随全局策略')],['campus',lineNames.campus],['f50',lineNames.f50]];
+		function addDeviceRow(rule) {
+			const current = deviceByIp[rule.ip];
+			const line = sel('device-line-' + deviceRows.length, deviceLineChoices, rule.line || '');
+			const row = el('div',{class:'cdw-device-rule'},
+				el('div',{class:'cdw-device-rule-head'},
+					el('strong',{},current ? current.name : t('已保存设备')),
+					el('small',{},(current ? t('当前连接 · ') : t('当前未连接 · ')) + rule.ip)),
+				field(t('IPv4 出口'),line));
+			deviceRows.push({ip:rule.ip,line,initialLine:rule.line || ''});
+			deviceList.appendChild(row);
+		}
+		for (const rule of savedDeviceRules) addDeviceRow(rule);
+		for (const device of deviceCatalog) if (!savedByIp[device.ip]) addDeviceRow({ip:device.ip,line:''});
+		if (!deviceRows.length) deviceList.appendChild(el('p',{class:'cdw-note'},deviceData && deviceData.ok === false ?
+			t('暂时无法读取连接设备，请刷新页面重试。') : t('当前没有已获取 IPv4 的连接 Wi-Fi 设备。设备连接后刷新页面即可选择。')));
+		box.appendChild(deviceDetails);
 		controls.portal_ip = input('portal_ip','text',c.portal_ip || '172.18.3.3',{maxlength:'15',inputmode:'decimal'});
 		controls.username = input('username','text',c.username,{maxlength:'128',autocomplete:'off'});
 		controls.interval = input('interval','number',c.interval || 30,{min:'30',max:'3600',step:'1'});
@@ -498,7 +529,11 @@ return view.extend({
 				cfg[k] = n.type === 'checkbox' ? n.checked : n.type === 'number' ? Number(n.value) : n.value;
 				if (n.disabled && n.type === 'number') cfg[k] = c[k];
 			}
+			cfg.device_rules = deviceRows.filter(row => row.line.value).map(row => ({ip:row.ip,line:row.line.value}));
 			return cfg;
+		}
+		function sameConfigValue(key, value, saved) {
+			return key === 'device_rules' ? JSON.stringify(value || []) === JSON.stringify(saved || []) : value === saved;
 		}
 		function sync() {
 			box.disabled = busy || actionInFlight || ro;
@@ -525,7 +560,7 @@ return view.extend({
 			pw.disabled = forget.checked;
 			if (forget.checked) pw.value = '';
 			const cfg = readForm();
-			dirty = forget.checked || !!pw.value || Object.keys(cfg).some(k => cfg[k] !== c[k]);
+			dirty = forget.checked || !!pw.value || Object.keys(cfg).some(k => !sameConfigValue(k,cfg[k],c[k]));
 			syncBeforeUnload();
 			const changedTarget = ['username','campus_iface','portal_ip'].some(k => cfg[k] !== c[k]);
 			setValidity(pw, c.has_password && changedTarget && !forget.checked && !pw.value ?
@@ -552,6 +587,7 @@ return view.extend({
 				if (n.type === 'checkbox') n.checked = c[k];
 				else n.value = c[k];
 			}
+			for (const row of deviceRows) row.line.value = row.initialLine;
 			forget.checked = false; pw.value = '';
 			sync(); notify(t('已撤销未保存的修改。'),false);
 		});
@@ -618,7 +654,7 @@ return view.extend({
 				if (res && typeof res.revision === 'string') savedRevision = res.revision;
 				if (!res || !res.ok) { setActionPhase('failed'); notify((res && res.message) || t('保存失败，未确认应用。'),true); return; }
 				if (action !== 'keep') c.has_password = action === 'set';
-				Object.assign(c,cfg); pw.value = ''; forget.checked = false; dirty = false;
+				Object.assign(c,cfg); deviceRows.forEach(row => { row.initialLine = row.line.value; }); pw.value = ''; forget.checked = false; dirty = false;
 				pw.placeholder = c.has_password ? t('已保存；留空不修改') : t('未设置');
 				verificationPending = true;
 				setActionPhase('verifying');

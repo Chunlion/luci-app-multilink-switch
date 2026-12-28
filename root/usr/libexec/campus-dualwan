@@ -180,6 +180,7 @@ options() {
     c4=$(cfg campus_iface); f4=$(cfg f50_iface); c6=$(cfg campus_v6); f6=$(cfg f50_v6)
     m4=$(cfg mode4); m6=$(cfg mode6); cw=$(cfg campus_weight); fw=$(cfg f50_weight)
     gap=$(cfg interval); enabled=$(cfg enabled); qcm=$(cfg campus_quota_mb); qfm=$(cfg f50_quota_mb)
+    device_rules=$(cfg device_rules)
     quota_auto=$(cfg quota_auto_switch); [ -n "$qcm" ] || qcm=0; [ -n "$qfm" ] || qfm=0; [ -n "$quota_auto" ] || quota_auto=1
     quota_load
 }
@@ -207,6 +208,29 @@ quota_load() {
 }
 quota_bytes() { awk -v mb="$1" 'BEGIN { printf "%.0f\n", mb * 1048576 }'; }
 quota_mb() { awk -v bytes="${1:-0}" 'BEGIN { printf "%.2f", bytes / 1048576 }'; }
+device_rule_items() {
+    [ -n "${device_rules:-}" ] || return 0
+    printf '%s\n' "$device_rules" | tr ';' ' '
+}
+private_ipv4() {
+    printf '%s\n' "$1" | awk -F. 'NF==4 && ($1==10 || ($1==192 && $2==168) || ($1==172 && $2>=16 && $2<=31)) {ok=1;for(i=1;i<=4;i++)if($i !~ /^[0-9]+$/ || $i>255)ok=0} END {exit !ok}'
+}
+device_rules_valid() {
+    local item ip line seen=''
+    for item in $(device_rule_items); do
+        ip=${item%%|*}; line=${item#*|}
+        [ "$item" != "$ip" ] || return 1
+        private_ipv4 "$ip" || return 1
+        case "$line" in campus|f50) ;; *) return 1;; esac
+        case " $seen " in *" $ip "*) return 1;; esac
+        seen="$seen $ip"
+    done
+}
+device_rule_uses() {
+    local role=$1 item
+    for item in $(device_rule_items); do [ "${item#*|}" = "$role" ] && return 0; done
+    return 1
+}
 quota_read_bytes() {
     local d=$1 rx tx
     devname "$d" || return 1
@@ -373,7 +397,7 @@ separate_subnets() {
 validate() {
     local kind v cm fm iface
     committed network && committed firewall || { bad '网络或防火墙存在未提交的更改，请先处理'; return 1; }
-    [ "$enabled" = 1 ] && mode "$m4" && { [ "$m6" = disabled ] || mode "$m6"; } && number "$cw" 1 100 && number "$fw" 1 100 && number "$gap" 30 3600 && quota_number "${qcm:-0}" && quota_number "${qfm:-0}" && quota_flag "${quota_auto:-0}" || { bad '配置值无效'; return 1; }
+    [ "$enabled" = 1 ] && mode "$m4" && { [ "$m6" = disabled ] || mode "$m6"; } && number "$cw" 1 100 && number "$fw" 1 100 && number "$gap" 30 3600 && quota_number "${qcm:-0}" && quota_number "${qfm:-0}" && quota_flag "${quota_auto:-0}" && device_rules_valid || { bad '配置值无效'; return 1; }
     for v in ip nft iptables ip6tables flock jsonfilter mwan3; do command -v "$v" >/dev/null || { bad "缺少组件：$v"; return 1; }; done
     [ -x "$MW" ] && [ -r "$HOOK" ] || { bad '请先安装匹配固件的 mwan3 2.x'; return 1; }
     nft list table inet fw4 >/dev/null 2>&1 || { bad '本插件需要正在运行的 firewall4'; return 1; }
@@ -408,34 +432,55 @@ iface_block() {
         printf "\toption reliability '1'\n\toption count '1'\n\toption timeout '2'\n\toption interval '10'\n\toption down '3'\n\toption up '2'\n"
     fi
 }
+member_block() {
+    local fam=$1 role=$2 iface=$3 weight=$4 metric=$5
+    printf "config member 'c%s_%s'\n\toption interface '%s'\n\toption weight '%s'\n\toption metric '%s'\n" "$fam" "$role" "$iface" "$weight" "$metric"
+}
+device_policy_block() {
+    local fam=$1 index=0 item ip role policy
+    [ "$fam" = 4 ] || return 0
+    for item in $(device_rule_items); do
+        ip=${item%%|*}; role=${item#*|}
+        policy="cdw4d$index"
+        printf "config policy '%s'\n\toption last_resort 'unreachable'\n" "$policy"
+        quota_member_allowed "$role" && printf "\tlist use_member 'c4_%s'\n" "$role"
+        printf "config rule 'cdw4r%s'\n\toption src_iface 'lan'\n\toption src_ip '%s'\n\toption family 'ipv4'\n\toption proto 'all'\n\toption use_policy '%s'\n" "$index" "$ip" "$policy"
+        index=$((index+1))
+    done
+}
 policy_block() {
-    local fam=$1 m=$2 ca=$3 fb=$4 metric role iface weight members='' target
+    local fam=$1 m=$2 ca=$3 fb=$4 active_c=${5:-0} active_f=${6:-0} role members='' target campus_metric=1 f50_metric=1
+    case "$m" in campus_first) f50_metric=2;; f50_first) campus_metric=2;; esac
+    [ "$active_c" = 1 ] && member_block "$fam" campus "$ca" "$cw" "$campus_metric"
+    [ "$active_f" = 1 ] && member_block "$fam" f50 "$fb" "$fw" "$f50_metric"
     if [ "$m" != disabled ]; then
         for role in campus f50; do
             wants "$m" "$role" || continue
             quota_member_allowed "$role" || continue
-            if [ "$role" = campus ]; then iface=$ca; weight=$cw; else iface=$fb; weight=$fw; fi
-            [ "$m" = balance ] || weight=1
-            metric=1; case "$m:$role" in campus_first:f50|f50_first:campus) metric=2;; esac
-            printf "config member 'c%s_%s'\n\toption interface '%s'\n\toption weight '%s'\n\toption metric '%s'\n" "$fam" "$role" "$iface" "$weight" "$metric"
             members="$members c${fam}_${role}"
         done
         target="cdw$fam"
         printf "config policy '%s'\n\toption last_resort 'unreachable'\n" "$target"
         for iface in $members; do printf "\tlist use_member '%s'\n" "$iface"; done
     else target=unreachable; fi
+    device_policy_block "$fam"
     printf "config rule 'cdw_lan%s'\n\toption src_iface 'lan'\n\toption family 'ipv%s'\n\toption proto 'all'\n\toption use_policy '%s'\n" "$fam" "$fam" "$target"
 }
 render() {
-    local a=0 b=0
+    local a4=0 b4=0 a6=0 b6=0 item role
     printf "# Managed by campus-dualwan. Disable in LuCI to restore.\nconfig globals 'globals'\n\toption mmx_mask '0x1F00'\n\toption source_routing '1'\n"
     if [ -x "$ETC/init.d/tailscale" ]; then printf "\tlist rt_table_lookup '52'\n"; fi
-    if wants "$m4" campus || wants "$m6" campus; then a=1; fi
-    if wants "$m4" f50; then b=1; fi
-    iface_block "$c4" 4 "$a" campus; iface_block "$f4" 4 "$b" f50
-    if wants "$m6" campus; then iface_block "$c6" 6 1 campus; fi
-    if wants "$m6" f50; then iface_block "$f6" 6 1 f50; fi
-    policy_block 4 "$m4" "$c4" "$f4"; policy_block 6 "$m6" "$c6" "$f6"
+    if wants "$m4" campus; then a4=1; fi
+    if wants "$m4" f50; then b4=1; fi
+    if wants "$m6" campus; then a6=1; fi
+    if wants "$m6" f50; then b6=1; fi
+    for item in $(device_rule_items); do
+        role=${item#*|}; [ "$role" = campus ] && a4=1 || [ "$role" = f50 ] && b4=1
+    done
+    iface_block "$c4" 4 "$a4" campus; iface_block "$f4" 4 "$b4" f50
+    if [ "$a6" = 1 ]; then iface_block "$c6" 6 1 campus; fi
+    if [ "$b6" = 1 ]; then iface_block "$f6" 6 1 f50; fi
+    policy_block 4 "$m4" "$c4" "$f4" "$a4" "$b4"; policy_block 6 "$m6" "$c6" "$f6" "$a6" "$b6"
 }
 # mwan3 clears tables up to (2^mask_bits - 4) and priorities 1000..3999.
 # A running stock instance still owns the wider range until stopped.
@@ -665,11 +710,22 @@ gateway4() {
     printf '%s\n' "$gw"
 }
 guard_file() {
-    local kind=$1 family m other nf
+    local kind=$1 family m other nf use_c use_f item role
     printf '# %s %s %s %s\n' "$kind" "$ld" "$cd4" "$fd4"
     printf 'table inet campus_dualwan {\n chain cdw_forward {\n type filter hook forward priority -5; policy accept;\n'
     for family in 4 6; do
         if [ "$family" = 4 ]; then m=$m4; nf=ipv4; else m=$m6; nf=ipv6; fi
+        if [ "$family" = 4 ]; then
+            use_c=0; use_f=0
+            wants "$m4" campus && use_c=1
+            wants "$m4" f50 && use_f=1
+            for item in $(device_rule_items); do
+                role=${item#*|}
+                [ "$role" = campus ] && use_c=1
+                [ "$role" = f50 ] && use_f=1
+            done
+            [ "$use_c:$use_f" = 1:1 ] && continue
+        fi
         case "$kind:$m" in
             full:*|*:disabled) printf ' iifname "%s" oifname { "%s", "%s" } meta nfproto %s counter drop\n' "$ld" "$cd4" "$fd4" "$nf";;
             *:campus|*:f50) [ "$m" = campus ] && other=$fd4 || other=$cd4
@@ -929,7 +985,9 @@ authstate() {
         safe_replace "$RUN/auth.tmp" "$RUN/auth" || return 1
     date '+%Y-%m-%d %H:%M:%S' | private_write "$RUN/auth_time" || return 1
 }
-uses_campus() { wants "$m4" campus || wants "$m6" campus; }
+uses_campus() {
+    wants "$m4" campus || wants "$m6" campus || device_rule_uses campus
+}
 ready() {
     [ "$enabled" = 1 ] && [ ! -e "$RUN/identity_fault" ] &&
         committed campus_dualwan && committed network &&

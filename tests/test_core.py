@@ -158,6 +158,23 @@ class Core(unittest.TestCase):
         (self.t/'pd-wan').touch(); self.change(mode4='f50',mode6='campus')
         self.cli('apply'); s=self.stock.read_text(); self.assertIn("use_member 'c4_f50'",s); self.assertNotIn("use_member 'c4_campus'",s)
         self.assertIn("use_member 'c6_campus'",s); self.assertNotIn("use_member 'c6_f50'",s); self.assertNotIn("masq6",s)
+    def test_device_ipv4_rule_precedes_global_rule(self):
+        self.change(device_rules='192.168.6.142|f50')
+        self.cli('apply')
+        rendered = self.stock.read_text()
+        self.assertIn("option src_ip '192.168.6.142'", rendered)
+        self.assertIn("option use_policy 'cdw4d0'", rendered)
+        self.assertLess(rendered.index("config rule 'cdw4r0'"), rendered.index("config rule 'cdw_lan4'"))
+        self.assertIn("config member 'c4_f50'", rendered)
+
+    def test_device_rule_enables_other_ipv4_uplink_and_keeps_ipv6_global(self):
+        self.change(mode4='f50', device_rules='192.168.6.142|campus')
+        self.cli('apply')
+        rendered = self.stock.read_text()
+        campus = rendered[rendered.index("config interface 'campus'"):rendered.index("config interface 'f50'")]
+        self.assertIn("option enabled '1'", campus)
+        self.assertIn("config rule 'cdw4r0'", rendered)
+        self.assertIn("option use_policy 'cdw4'", rendered)
     def test_exclude_foreign_lan_pd(self):
         (self.t/'pd-wan').touch(); (self.t/'foreign_pd').write_text('2001:db8:222::\n'); self.change(mode6='campus')
         self.cli('apply',False); self.assertFalse((self.t/'running').exists())
