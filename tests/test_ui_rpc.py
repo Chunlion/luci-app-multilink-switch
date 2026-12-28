@@ -104,6 +104,19 @@ if (t('unknown') !== 'unknown') process.exit(3);
         self.assertNotIn("notify('保存并应用请求超时", view)
         self.assertNotIn("notify('未收到路由器确认；", view)
 
+    def test_save_apply_action_phase_contract(self):
+        view = VIEW.read_text()
+        for phase in ('idle', 'authenticating', 'applying', 'verifying', 'success', 'failed', 'unknown'):
+            self.assertIn("setActionPhase('%s')" % phase, view)
+        self.assertIn("'data-cdw-action-phase': actionPhase", view)
+        self.assertIn("verificationPending = true", view)
+        self.assertIn("配置已提交，正在验证状态…", view)
+        self.assertIn("配置已应用，状态验证成功。", view)
+        self.assertIn("配置已提交，但状态验证失败。请点击“刷新状态”确认，或重试应用。", view)
+        self.assertIn("保存并应用请求超时，结果未知。请点击“刷新状态”验证，或重试应用。", view)
+        self.assertIn("未收到路由器确认；请刷新页面核对设置，或重试应用。", view)
+        self.assertIn('refresh(true);', view)
+
     def test_scoped_acl_and_menu(self):
         acl = json.loads((PROJ/'root/usr/share/rpcd/acl.d/luci-app-campus-dualwan.json').read_text())
         rule = acl['luci-app-campus-dualwan']
