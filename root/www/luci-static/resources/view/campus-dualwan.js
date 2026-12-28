@@ -324,7 +324,7 @@ return view.extend({
 		function focusInvalid(form) {
 			const invalid = form.querySelector(':invalid');
 			if (!invalid) return true;
-			setValidity(invalid, invalid.validationMessage || '请修正此字段。', false);
+			setValidity(invalid, invalid.validationMessage || t('请修正此字段。'), false);
 			invalid.focus();
 			return false;
 		}
@@ -368,13 +368,13 @@ return view.extend({
 			syncBeforeUnload();
 			const changedTarget = ['username','campus_iface','portal_ip'].some(k => cfg[k] !== c[k]);
 			setValidity(pw, c.has_password && changedTarget && !forget.checked && !pw.value ?
-				'更换账号、校园网接口或认证地址后，请重新输入密码或清除已保存的密码。' : '');
+				t('更换账号、校园网接口或认证地址后，请重新输入密码或清除已保存的密码。') : '');
 			setValidity(controls.f50_iface, enabled && cfg.f50_iface && cfg.f50_iface === cfg.campus_iface ?
-				'校园网与 F50 不能共用同一个接口。' : '');
+				t('校园网与 F50 不能共用同一个接口。') : '');
 			const used = [cfg.campus_iface, cfg.f50_iface];
 			for (const v6 of [controls.campus_v6,controls.f50_v6]) {
 				setValidity(v6, enabled && !v6.disabled && v6.value && used.includes(v6.value) ?
-					'每条启用的 IPv4 和 IPv6 上联都需要独立的逻辑接口。' : '');
+					t('每条启用的 IPv4 和 IPv6 上联都需要独立的逻辑接口。') : '');
 				if (!v6.disabled) used.push(v6.value);
 			}
 			const interfacesReady = !!cfg.campus_iface && !!cfg.f50_iface && cfg.campus_iface !== cfg.f50_iface;
@@ -454,8 +454,8 @@ return view.extend({
 			} catch (error) {
 				if (!isLive(actionRevision)) return;
 				if (isTimeout(error))
-					notify('保存并应用请求超时，结果未知。请刷新状态，确认设置是否已应用后再试。', true);
-				else notify('未收到路由器确认；请刷新页面，核对已保存的设置后再试。', true);
+					notify(t('保存并应用请求超时，结果未知。请刷新状态，确认设置是否已应用后再试。'), true);
+				else notify(t('未收到路由器确认；请刷新页面，核对已保存的设置后再试。'), true);
 			}
 			finally {
 				if (!isLive(actionRevision)) return;
