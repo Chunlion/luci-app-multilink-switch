@@ -95,8 +95,9 @@ return view.extend({
 				el('li', {}, t('在“网络 → 接口”确认校园网与 F50 是两条不同的逻辑上联，且不要选择 LAN。')),
 				el('li', {}, t('先启用单线路并确认状态，再切换到主备或均衡。')),
 				el('li', {}, t('IPv6 双线需事先具备 NAT66 和各自默认路由，插件不会代开。'))));
+		const stylesheet = el('link', {rel:'stylesheet', href:L.resource('view/campus-dualwan.css')});
+		document.head.appendChild(stylesheet);
 		const root = el('div', {class:'cdw'},
-			el('link', {rel:'stylesheet', href:L.resource('view/campus-dualwan.css')}),
 			el('header', {class:'cdw-header'},
 				el('div', {class:'cdw-intro'},
 				el('h1', {}, t('校园网与 F50')),
@@ -256,6 +257,7 @@ return view.extend({
 				pollEntry = null;
 			}
 			if (probeTimer) { clearInterval(probeTimer); probeTimer = null; }
+			if (stylesheet.parentNode) stylesheet.parentNode.removeChild(stylesheet);
 			if (activeCleanup === cleanup) activeCleanup = null;
 		};
 		async function refreshProbe(manual) {

@@ -32,7 +32,7 @@ html, body { overflow-x: clip; }
 }
 .cdw h1, .cdw h2, .cdw h3, .cdw p { overflow-wrap: anywhere; }
 .cdw h1, .cdw h3 { color: var(--cdw-text); }
-.cdw .cdw-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 20px; }
+.cdw .cdw-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; min-height: 0; margin: 0 0 20px; padding: 0; border: 0; background: transparent; box-shadow: none; color: inherit; }
 .cdw .cdw-intro { min-width: 0; }
 .cdw .cdw-intro h1 { margin: 0; font-size: clamp(1.75rem, 3vw, 2.25rem); font-weight: 700; letter-spacing: -.025em; line-height: 1.15; }
 .cdw .cdw-lead { max-width: 670px; margin: 10px 0 0; color: var(--cdw-muted); }
