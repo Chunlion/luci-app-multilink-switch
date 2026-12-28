@@ -97,21 +97,21 @@ class ReleaseContract(unittest.TestCase):
         for name, block in jobs:
             self.assertRegex(
                 block,
-                r"(?m)^    timeout-minutes:\\s+[1-9][0-9]*\\s*$",
+                r"(?m)^    timeout-minutes:\s+[1-9][0-9]*\s*$",
                 msg=f"job {name} must have timeout-minutes",
             )
 
     def test_every_external_action_uses_a_full_commit_sha(self):
-        refs = re.findall(r"(?m)^\\s*-\\s+uses:\\s*([^\\s#]+)", self.workflow)
+        refs = re.findall(r"(?m)^\s*-\s+uses:\s*([^\s#]+)", self.workflow)
         self.assertGreaterEqual(len(refs), 1)
         for ref in refs:
-            self.assertRegex(ref, r"^[^@\\s]+@[0-9a-f]{40}$", msg=ref)
+            self.assertRegex(ref, r"^[^@\s]+@[0-9a-f]{40}$", msg=ref)
 
     def test_release_manifest_fields_are_packaged_with_checksums(self):
         for field in ("format", "release_tag", "source_commit", "sdk_versions"):
             self.assertRegex(
                 self.workflow,
-                rf"(?m)^\\s*{field}=",
+                rf"(?m)^\s*{field}=",
                 msg=f"RELEASE-MANIFEST missing {field}",
             )
         archive = re.search(
