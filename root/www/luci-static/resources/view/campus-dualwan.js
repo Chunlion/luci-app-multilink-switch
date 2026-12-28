@@ -75,17 +75,17 @@ return view.extend({
 		const loaded = data[0];
 		const ro = L.hasViewPermission() !== true;
 		if (!ro && (!loaded || !loaded.config || !Array.isArray(loaded.interfaces)))
-			return el('p', {class:'alert-message error'}, loaded && loaded.__timedOut ? t('设置读取超时，请刷新重试。') : (loaded && loaded.message) || '未能读取双线路设置。请确认插件和 rpcd 已加载。');
+			return el('p', {class:'alert-message error'}, loaded && loaded.__timedOut ? t('设置读取超时，请刷新重试。') : (loaded && loaded.message) || t('未能读取双线路设置。请确认插件和 rpcd 已加载。'));
 		const c = ro ? {} : loaded.config, names = ro ? [] : loaded.interfaces.filter(s => typeof s === 'string');
 		const controls = {}, states = {};
 		let busy = false, actionInFlight = false, dirty = false, revision = 0, savedRevision = loaded && loaded.revision;
 		const onboarding = el('details', {class:'cdw-onboarding'},
-			el('summary', {}, '首次启用前检查'),
+			el('summary', {}, t('首次启用前检查')),
 			el('ul', {},
-				el('li', {}, '请保持从 LAN/Wi-Fi 管理路由器，首次不要走待切换的 WAN。'),
-				el('li', {}, '在“网络 → 接口”确认校园网与 F50 是两条不同的逻辑上联，且不要选择 LAN。'),
-				el('li', {}, '先启用单线路并确认状态，再切换到主备或均衡。'),
-				el('li', {}, 'IPv6 双线需事先具备 NAT66 和各自默认路由，插件不会代开。')));
+				el('li', {}, t('请保持从 LAN/Wi-Fi 管理路由器，首次不要走待切换的 WAN。')),
+				el('li', {}, t('在“网络 → 接口”确认校园网与 F50 是两条不同的逻辑上联，且不要选择 LAN。')),
+				el('li', {}, t('先启用单线路并确认状态，再切换到主备或均衡。')),
+				el('li', {}, t('IPv6 双线需事先具备 NAT66 和各自默认路由，插件不会代开。'))));
 		const root = el('div', {class:'cdw'},
 			el('link', {rel:'stylesheet', href:L.resource('view/campus-dualwan.css')}),
 			el('h1', {}, t('校园网与 F50')),
@@ -96,7 +96,7 @@ return view.extend({
 		statusLine.appendChild(statusText); statusLine.appendChild(statusMeta);
 		const note = el('p', {id:'cdw-message', role:'status', 'aria-live':'polite', 'aria-atomic':'true', tabindex:'-1', class:'cdw-msg'});
 		const dirtyBanner = el('div', {id:'cdw-dirty-banner', class:'cdw-dirty', role:'status', 'aria-live':'polite', 'aria-atomic':'true', hidden:'true'},
-			'有未保存的更改。请保存并应用，或撤销编辑后再离开此页面。');
+			t('有未保存的更改。请保存并应用，或撤销编辑后再离开此页面。'));
 		const grid = el('div', {class:'cdw-grid'}), links = el('div', {class:'cdw-grid'});
 		for (const [k,label] of [['v4','IPv4 已安装策略'],['v6','IPv6 已安装策略'],['auth','校园网认证'],
 			['campus','校园网 IPv4 健康'],['f50','F50 IPv4 健康']]) {
@@ -273,7 +273,7 @@ return view.extend({
 				field(t('IPv4 出口'),controls.mode4,t('固定模式不会自动回退；优先模式只为新连接切换；均衡按权重分配新连接。')),
 				field(t('IPv6 出口'),controls.mode6,t('禁用表示阻止受管 LAN 使用 IPv6 外网；其余模式与 IPv4 相同。'))),
 			weights, ratio, el('p',{class:'cdw-note'},t('按连接分配，不会叠加单次下载的带宽。切换公网 IP 后，已有连接可能需要重连；选用 F50 会消耗其流量。'))));
-		box.appendChild(block(t('线路接口'), el('p',{class:'cdw-note'},'选网络 → 接口里已有的上联网口，不要选 LAN。IPv6 单线需要可用的 LAN 委派前缀或已配置 NAT66；IPv6 主备与均衡要求两条上联已有 NAT66 及各自默认路由。插件不会替你打开 NAT66。'),
+		box.appendChild(block(t('线路接口'), el('p',{class:'cdw-note'},t('选网络 → 接口里已有的上联网口，不要选 LAN。IPv6 单线需要可用的 LAN 委派前缀或已配置 NAT66；IPv6 主备与均衡要求两条上联已有 NAT66 及各自默认路由。插件不会替你打开 NAT66。')),
 			el('div',{class:'cdw-grid'},field(t('校园网 IPv4 接口'),mkIf('campus_iface',t('选择校园网接口'))),
 				field(t('F50 IPv4 接口'),mkIf('f50_iface',t('选择 USB 上联接口'))),
 				field(t('校园网 IPv6 接口'),mkIf('campus_v6',t('未指定'))),
@@ -282,7 +282,7 @@ return view.extend({
 		controls.username = input('username','text',c.username,{maxlength:'128',autocomplete:'off'});
 		controls.interval = input('interval','number',c.interval || 30,{min:'30',max:'3600',step:'1'});
 		const pw = input('password','password','',{maxlength:'256',autocomplete:'new-password',
-			placeholder:c.has_password ? '已保存；留空不修改' : '未设置'});
+			placeholder:c.has_password ? t('已保存；留空不修改') : t('未设置')});
 		const forget = input('forget','checkbox',false);
 		const loginButton = el('button', {class:'cbi-button cbi-button-action',type:'button'},t('立即检查并认证'));
 		loginButton.setAttribute('aria-describedby', 'cdw-message');
@@ -290,7 +290,7 @@ return view.extend({
 			el('div',{class:'cdw-grid'}, field(t('认证服务器 IPv4'),controls.portal_ip),
 				field(t('检查间隔（秒）'),controls.interval), field(t('校园网账号'),controls.username),field(t('密码'),pw)),
 			toggleRow(forget,t('清除已保存的密码')), el('p',{class:'cdw-note'},
-				'更换账号、认证地址或校园网接口时，请重输或清除密码。密码保存在路由器上，不会回显。请在可信网络或 HTTPS 下管理路由器。校园网 HTTP 认证会明文传输密码。'),loginButton));
+				t('更换账号、认证地址或校园网接口时，请重输或清除密码。密码保存在路由器上，不会回显。请在可信网络或 HTTPS 下管理路由器。校园网 HTTP 认证会明文传输密码。')),loginButton));
 		const undo = el('button',{class:'cbi-button cbi-button-neutral',type:'button'},t('撤销编辑'));
 		const save = el('button',{class:'cbi-button cbi-button-positive',type:'submit'},t('保存并应用'));
 		box.appendChild(el('div',{class:'cdw-footer'}, save, undo));
@@ -360,7 +360,7 @@ return view.extend({
 			const a = Number(controls.campus_weight.value), b = Number(controls.f50_weight.value);
 			const pct = Math.round(100 * a / (a + b));
 			ratio.textContent = controls.campus_weight.validity.valid && controls.f50_weight.validity.valid ?
-				'两条线路都在线时，预计新连接比例为校园网 ' + pct + '%、F50 ' + (100 - pct) + '%。' : '权重应为 1 到 100 的整数。';
+				t('两条线路都在线时，预计新连接比例为校园网 %s、F50 %s。').replace('%s', pct + '%').replace('%s', (100 - pct) + '%') : t('权重应为 1 到 100 的整数。');
 			pw.disabled = forget.checked;
 			if (forget.checked) pw.value = '';
 			const cfg = readForm();
@@ -446,11 +446,11 @@ return view.extend({
 				const res = await requestAction(() => applyConfig(cfg, action, pw.value, savedRevision));
 				if (!isLive(actionRevision)) return;
 				if (res && typeof res.revision === 'string') savedRevision = res.revision;
-				if (!res || !res.ok) { notify((res && res.message) || '保存失败，未确认应用。',true); return; }
+				if (!res || !res.ok) { notify((res && res.message) || t('保存失败，未确认应用。'),true); return; }
 				if (action !== 'keep') c.has_password = action === 'set';
 				Object.assign(c,cfg); pw.value = ''; forget.checked = false; dirty = false;
-				pw.placeholder = c.has_password ? '已保存；留空不修改' : '未设置';
-				notify(res.message || '已应用。',false); busy = false; sync();
+				pw.placeholder = c.has_password ? t('已保存；留空不修改') : t('未设置');
+				notify(res.message || t('已应用。'),false); busy = false; sync();
 			} catch (error) {
 				if (!isLive(actionRevision)) return;
 				if (isTimeout(error))
