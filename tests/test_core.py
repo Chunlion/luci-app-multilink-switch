@@ -210,75 +210,6 @@ class Core(unittest.TestCase):
     def test_foreign_mark(self):
         (self.t/'foreign_rules').write_text("4500: from all fwmark 0x1100/0xff00 lookup 101\n")
         self.cli('apply',False)
-    def _tree_bytes(self, path):
-        if not path.exists():
-            return None
-        return {
-            str(item.relative_to(path)): item.read_bytes()
-            for item in sorted(path.rglob('*'))
-            if item.is_file()
-        }
-
-    def _assert_route_attribute_variant_refused(self, table_route):
-        """A managed table clone with altered route attributes must stay fail-closed."""
-        # Establish the owned mwan3 generation so table 2 is an interface table,
-        # not an unrelated-table preflight failure. Each caller then installs one
-        # independent main/table-2 route pair with the same dst/dev/via.
-        self.cli('apply')
-        main_route = (
-            'default via 192.168.0.1 dev eth1 metric 20 '
-            'proto dhcp scope global src 192.168.0.2\n'
-        )
-        foreign = self.t / 'foreign_tables4'
-        foreign.write_text(main_route + table_route + '\n')
-        before = (
-            self.stock.read_bytes(),
-            (self.t / 'nft').read_bytes(),
-            self._tree_bytes(self.t / 'state'),
-            foreign.read_bytes(),
-        )
-
-        for command in ('boot', 'apply'):
-            self.cli(command, False)
-
-        after = (
-            self.stock.read_bytes(),
-            (self.t / 'nft').read_bytes(),
-            self._tree_bytes(self.t / 'state'),
-            foreign.read_bytes(),
-        )
-        self.assertEqual(after, before)
-
-    def test_route_metric_variant_in_managed_table_refused(self):
-        self._assert_route_attribute_variant_refused(
-            'default via 192.168.0.1 dev eth1 metric 999 '
-            'proto dhcp scope global src 192.168.0.2 table 2'
-        )
-
-    def test_route_proto_variant_in_managed_table_refused(self):
-        self._assert_route_attribute_variant_refused(
-            'default via 192.168.0.1 dev eth1 metric 20 '
-            'proto static scope global src 192.168.0.2 table 2'
-        )
-
-    def test_route_scope_variant_in_managed_table_refused(self):
-        self._assert_route_attribute_variant_refused(
-            'default via 192.168.0.1 dev eth1 metric 20 '
-            'proto dhcp scope link src 192.168.0.2 table 2'
-        )
-
-    def test_route_onlink_variant_in_managed_table_refused(self):
-        self._assert_route_attribute_variant_refused(
-            'default via 192.168.0.1 dev eth1 metric 20 '
-            'proto dhcp scope global onlink src 192.168.0.2 table 2'
-        )
-
-    def test_route_src_variant_in_managed_table_refused(self):
-        self._assert_route_attribute_variant_refused(
-            'default via 192.168.0.1 dev eth1 metric 20 '
-            'proto dhcp scope global src 192.168.0.99 table 2'
-        )
-
     def test_config_rollback_on_missing_rule(self):
         start=self.stock.read_bytes(); (self.t/'postfail').touch(); self.cli('apply',False)
         self.assertEqual(self.stock.read_bytes(),start); self.assertFalse((self.t/'state').exists())
@@ -487,5 +418,83 @@ class Core(unittest.TestCase):
         self.change(mode6='campus', f50_v6='c6')
         self.cli('apply')
         self.assertEqual(self.stock.read_text().count("config interface 'c6'"), 1)
+
+class RouteAttributeContracts(unittest.TestCase):
+    """Focused route-attribute contracts without inheriting Core's test matrix."""
+
+    def setUp(self):
+        self.fixture = Core()
+        self.fixture.setUp()
+        self.addCleanup(self.fixture.doCleanups)
+
+    def _tree_bytes(self, path):
+        if not path.exists():
+            return None
+        return {
+            str(item.relative_to(path)): item.read_bytes()
+            for item in sorted(path.rglob('*'))
+            if item.is_file()
+        }
+
+    def _assert_route_attribute_variant_refused(self, table_route):
+        """A managed table clone with altered route attributes must stay fail-closed."""
+        core = self.fixture
+        # Establish the owned mwan3 generation so table 2 is an interface table,
+        # not an unrelated-table preflight failure. Each caller then installs one
+        # independent main/table-2 route pair with the same dst/dev/via.
+        core.cli('apply')
+        main_route = (
+            'default via 192.168.0.1 dev eth1 metric 20 '
+            'proto dhcp scope global src 192.168.0.2\n'
+        )
+        foreign = core.t / 'foreign_tables4'
+        foreign.write_text(main_route + table_route + '\n')
+        before = (
+            core.stock.read_bytes(),
+            (core.t / 'nft').read_bytes(),
+            self._tree_bytes(core.t / 'state'),
+            foreign.read_bytes(),
+        )
+
+        for command in ('boot', 'apply'):
+            core.cli(command, False)
+
+        after = (
+            core.stock.read_bytes(),
+            (core.t / 'nft').read_bytes(),
+            self._tree_bytes(core.t / 'state'),
+            foreign.read_bytes(),
+        )
+        self.assertEqual(after, before)
+
+    def test_route_metric_variant_in_managed_table_refused(self):
+        self._assert_route_attribute_variant_refused(
+            'default via 192.168.0.1 dev eth1 metric 999 '
+            'proto dhcp scope global src 192.168.0.2 table 2'
+        )
+
+    def test_route_proto_variant_in_managed_table_refused(self):
+        self._assert_route_attribute_variant_refused(
+            'default via 192.168.0.1 dev eth1 metric 20 '
+            'proto static scope global src 192.168.0.2 table 2'
+        )
+
+    def test_route_scope_variant_in_managed_table_refused(self):
+        self._assert_route_attribute_variant_refused(
+            'default via 192.168.0.1 dev eth1 metric 20 '
+            'proto dhcp scope link src 192.168.0.2 table 2'
+        )
+
+    def test_route_onlink_variant_in_managed_table_refused(self):
+        self._assert_route_attribute_variant_refused(
+            'default via 192.168.0.1 dev eth1 metric 20 '
+            'proto dhcp scope global onlink src 192.168.0.2 table 2'
+        )
+
+    def test_route_src_variant_in_managed_table_refused(self):
+        self._assert_route_attribute_variant_refused(
+            'default via 192.168.0.1 dev eth1 metric 20 '
+            'proto dhcp scope global src 192.168.0.99 table 2'
+        )
 
 if __name__ == '__main__': unittest.main()
