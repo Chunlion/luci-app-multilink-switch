@@ -12,14 +12,13 @@ define Package/luci-app-campus-dualwan
   SECTION:=luci
   CATEGORY:=LuCI
   SUBMENU:=3. Applications
-  TITLE:=Campus Ethernet and F50 USB uplink policies
+  TITLE:=Independent IPv4/IPv6 uplink policies
   DEPENDS:=+luci-base +rpcd +uci +ubus +ucode +ucode-mod-fs +ucode-mod-uci +jshn +jsonfilter +flock +coreutils-stat +curl +ca-bundle
   PKGARCH:=all
 endef
 
 define Package/luci-app-campus-dualwan/description
- Select independent IPv4 and IPv6 uplink policies and authenticate an HFUT
- Xuancheng campus Ethernet connection on an OpenWrt router.
+ Select independent IPv4 and IPv6 uplink policies with optional uplink authentication on an OpenWrt router.
 endef
 
 define Package/luci-app-campus-dualwan/conffiles

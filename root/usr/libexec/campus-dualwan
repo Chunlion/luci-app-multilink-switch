@@ -396,13 +396,13 @@ validate() {
             { bad 'IPv6 必须选择独立的逻辑接口'; return 1; }
     done
     [ "$kind" != dual ] || [ "$c6" != "$f6" ] || { bad '两个 IPv6 上联不可相同'; return 1; }
-    if wants "$m6" campus; then fit6 "$c6" "$c4" "$cd4" "$kind" || { bad '校园网 IPv6 不满足条件：需要此链路向 LAN 分配公网前缀，双线须已有 NAT66 和独立默认路由'; return 1; }; fi
-    if wants "$m6" f50; then fit6 "$f6" "$f4" "$fd4" "$kind" || { bad 'F50 IPv6 不满足条件：需要此链路向 LAN 分配公网前缀，双线须已有 NAT66 和独立默认路由'; return 1; }; fi
+    if wants "$m6" campus; then fit6 "$c6" "$c4" "$cd4" "$kind" || { bad '线路 A IPv6 不满足条件：需要此链路向 LAN 分配公网前缀，双线须已有 NAT66 和独立默认路由'; return 1; }; fi
+    if wants "$m6" f50; then fit6 "$f6" "$f4" "$fd4" "$kind" || { bad '线路 B IPv6 不满足条件：需要此链路向 LAN 分配公网前缀，双线须已有 NAT66 和独立默认路由'; return 1; }; fi
 }
 iface_block() {
     local net=$1 fam=$2 active=$3 role=$4
     printf "config interface '%s'\n\toption enabled '%s'\n\toption family 'ipv%s'\n\toption initial_state 'offline'\n" "$net" "$active" "$fam"
-    # Campus v4 is checked by the TLS/portal helper. ICMP alone can pass before authentication.
+    # Line A v4 is checked by the TLS/portal helper. ICMP alone can pass before authentication.
     if [ "$active" = 1 ] && [ "$role:$fam" != campus:4 ]; then
         if [ "$fam" = 4 ]; then printf "\tlist track_ip '223.5.5.5'\n\tlist track_ip '119.29.29.29'\n"; else printf "\tlist track_ip '2400:3200::1'\n\tlist track_ip '2606:4700:4700::1111'\n"; fi
         printf "\toption reliability '1'\n\toption count '1'\n\toption timeout '2'\n\toption interval '10'\n\toption down '3'\n\toption up '2'\n"
@@ -654,7 +654,7 @@ guard_set() {
     safe_remove_all "$RUN/batch" "$old_guard" "$old_live" "$restore"
 }
 
-# Keep only the actual directly attached private gateway (typically the F50 UI)
+# Keep only the actual directly attached private gateway (typically the secondary uplink UI)
 # reachable through the unselected uplink. Never exempt a whole RFC1918 block.
 gateway4() {
     local d=$1 gw
@@ -967,11 +967,11 @@ publish_health_inner() {
     fi
     case "$rc" in
         0) authstate '外网 HTTPS 验证通过'; target=online; safe_remove_all "$RUN/retry" "$RUN/backoff";;
-        10) if [ "$waiting" = 1 ]; then authstate '需要校园网认证，等待重试'; else authstate '需要校园网认证'; fi;;
+        10) if [ "$waiting" = 1 ]; then authstate '需要线路 A 认证，等待重试'; else authstate '需要线路 A 认证'; fi;;
         12) authstate '认证未通过，已延后重试';;
         13) authstate '凭据、配置或认证页不匹配';;
         14) authstate '已提交认证，外网尚未验证，已延后重试';;
-        *) authstate '外网未验证，请检查校园网连接';;
+        *) authstate '外网未验证，请检查线路 A 连接';;
     esac
     current=$(cat "$MWRUN/iface_state/$c4" 2>/dev/null)
     [ -n "$current" ] && [ "$current" != "$target" ] || return 0
@@ -1150,8 +1150,8 @@ active_path() {
         /--comment "/ {split($0,a,"\""); split(a[2],m," ")
             if(m[2]~/^[0-9]+$/ && m[3]~/^[0-9]+$/ && m[3]>0) {
                 if(m[1]==c)cw=m[2]; else if(m[1]==f)fw=m[2]}}
-        END {if(cw && fw){pct=int(cw*100/(cw+fw)+0.5); printf "校园网 %d%% / F50 %d%%",pct,100-pct}
-             else if(cw)printf "校园网"; else if(fw)printf "F50"; else printf "无已验证可用出口"}'
+        END {if(cw && fw){pct=int(cw*100/(cw+fw)+0.5); printf "线路 A %d%% / 线路 B %d%%",pct,100-pct}
+             else if(cw)printf "线路 A"; else if(fw)printf "线路 B"; else printf "无已验证可用出口"}'
 }
 # Passive diagnostics only, never probe an unselected/cellular interface.
 # Report netifd and tracker states separately from actual policy selection.
@@ -1310,7 +1310,7 @@ status_json() {
         else
             v4='规则异常，未确认出口'; v6=$v4
         fi
-        if [ -z "$a" ] && ! uses_campus; then a='未选用校园网'
+        if [ -z "$a" ] && ! uses_campus; then a='未选用线路 A'
         elif [ -z "$a" ] && [ "$managed" != 1 ]; then a='策略未就绪'
         elif [ -z "$a" ] && ! "$SELF" running >/dev/null 2>&1; then a='检测服务未运行'
         elif [ -z "$a" ] && { [ -f "$RUN/login" ] || [ -f "$RUN/recheck" ]; }; then a='等待检测'

@@ -171,7 +171,7 @@ class NativeStatusAliasFixture(unittest.TestCase):
                 result = self.core.cli("status")
                 if (
                     f"EXTERNAL_{name}_{kind}" in result.stdout
-                    or "v4=校园网" in result.stdout
+                    or "v4=线路 A" in result.stdout
                     or "接口身份异常，已隔离" in result.stdout
                 ):
                     failures.append(f"{name}:{kind}: {result.stdout!r}")

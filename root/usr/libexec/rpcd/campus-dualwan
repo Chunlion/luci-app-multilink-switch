@@ -105,7 +105,7 @@ function check(v,action,pw) {
 	}
 	for (let k in ['campus_quota_mb','f50_quota_mb'])
 		if (type(v[k])!='int' || v[k]<0 || v[k]>1048576) return '每日流量限额应为 0–1048576 MiB，0 表示不限额。';
-	if (!private4(v.portal_ip)) return '请输入校园网认证服务器的私有 IPv4 地址。';
+	if (!private4(v.portal_ip)) return '请输入线路 A 认证服务器的私有 IPv4 地址。';
 	if (!textok(v.username,128) || !textok(pw,256) || index(['keep','set','clear'],action)<0 ||
 	    (action=='set') != !!length(pw)) return '账号或密码设置无效。';
 	let ns=interfaces(cursor()), used=[];
@@ -198,7 +198,7 @@ function get() {
 	if (!guard || !guard.lock('sn')) return fail('正在应用设置，请稍后刷新页面。');
 	if (!privateConfig()) return fail('请确认插件配置属于 root，且仅 root 可读写。');
 	let u=cursor(), o=u.get_all(CFG,'main');
-	if (!o) return fail('缺少校园网插件的配置文件。');
+	if (!o) return fail('缺少线路 A 插件的配置文件。');
 	let v={};
 	for (let k in fields) {
 		let val=o[k] ?? '';
@@ -264,7 +264,7 @@ function apply(req) {
 			result=fail('设置已被其他页面修改，请刷新后重新编辑。');
 		else if (action=='keep' && length(o.password ?? '') &&
 		         (v.portal_ip!==o.portal_ip || v.campus_iface!==(o.campus_iface ?? '') || v.username!==(o.username ?? '')))
-			result=fail('更换校园网接口、认证地址或账号时，请重新输入密码或清除已保存的密码。');
+			result=fail('更换线路 A 接口、认证地址或账号时，请重新输入密码或清除已保存的密码。');
 		else {
 			// A repeated apply must still check the live rules. Skip rewriting
 			// the flash-backed configuration if the settings are identical.
@@ -318,7 +318,7 @@ function main() {
 	if (ARGV[1]=='status') return status();
 	if (ARGV[1]=='probe') return probe();
 	if (ARGV[1]=='login') {
-		return system(CLI+' login >/dev/null 2>&1')===0 ? ok('已请求检查校园网认证，请查看状态。') : fail('未开始认证，请检查已应用的线路和账号设置。');
+		return system(CLI+' login >/dev/null 2>&1')===0 ? ok('已请求检查线路 A 认证，请查看状态。') : fail('未开始认证，请检查已应用的线路和账号设置。');
 	}
 	// rpcd kills only its immediate child at its deadline. The transaction
 	// worker owns the lock, config swap, CLI wait and rollback as one lifetime.

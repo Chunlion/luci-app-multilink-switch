@@ -1,5 +1,5 @@
 #!/bin/sh
-# HFUT Xuancheng: one owner's existing campus account, on their selected uplink.
+# Authenticate the owner's existing account on the selected uplink.
 # 0 external TLS verified; 10 recognised portal; 11 unknown/offline;
 # 12 rejected; 13 invalid config/form; 14 submitted, outcome unverified.
 set +x
@@ -34,7 +34,7 @@ bind_campus() {
     newdev=$(printf '%s' "$st" | field '@.l3_device')
     case "$newdev" in ''|lo|lo0|br-lan|lan|lan[0-9]*|*[!a-zA-Z0-9_.-]*|-*) return 1;; esac
     [ "${#newdev}" -le 15 ] || return 1
-    # Detect accidental LAN/F50 aliases, even with non-standard device names.
+    # Detect accidental LAN/secondary-uplink aliases, even with non-standard device names.
     odev=$(status "$other" | field '@.l3_device')
     # A disconnected USB adapter may only have its configured device name.
     [ -n "$odev" ] || odev=$(uci -q get "network.$other.device")

@@ -59,17 +59,17 @@ jobs:
             echo "OPTIONAL_CAPABILITY ucode_syntax=skipped reason=ucode-not-installed"
           fi
           while IFS= read -r -d '' file; do node --check "$file"; done < <(find root scripts tests -type f -name '*.js' -print0)
-      - name: Run optional R3G MIPS RPC smoke
+      - name: Run optional target MIPS RPC smoke
         env:
-          CDW_R3G_ROOTFS: ${{ vars.CDW_R3G_ROOTFS }}
+          CDW_TARGET_ROOTFS: ${{ vars.CDW_TARGET_ROOTFS }}
           CDW_STATIC_QEMU_MIPSEL: ${{ vars.CDW_STATIC_QEMU_MIPSEL }}
         run: |
-          if [[ -n "${CDW_R3G_ROOTFS:-}" && -n "${CDW_STATIC_QEMU_MIPSEL:-}" ]]; then
-            tests/r3g_rpc_smoke.sh
-            echo "OPTIONAL_CAPABILITY r3g_mips_rpc=executed"
+          if [[ -n "${CDW_TARGET_ROOTFS:-}" && -n "${CDW_STATIC_QEMU_MIPSEL:-}" ]]; then
+            tests/target_rpc_smoke.sh
+            echo "OPTIONAL_CAPABILITY target_mips_rpc=executed"
           else
-            tests/r3g_rpc_smoke.sh
-            echo "OPTIONAL_CAPABILITY r3g_mips_rpc=skipped reason=fixture-not-configured"
+            tests/target_rpc_smoke.sh
+            echo "OPTIONAL_CAPABILITY target_mips_rpc=skipped reason=fixture-not-configured"
           fi
       - name: Run unit tests
         run: |

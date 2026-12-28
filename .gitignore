@@ -6,3 +6,10 @@
 *.tar.zst
 __pycache__/
 *.pyc
+
+# Local-only deployment context and credentials
+/docs/DEVICE_CONTEXT.md
+/docs/*_LOCAL.md
+*.local
+*.secret
+*.secrets

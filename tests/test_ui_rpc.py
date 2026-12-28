@@ -47,11 +47,11 @@ class ViewContract(unittest.TestCase):
         self.assertIn("t('设置读取超时，请刷新重试。')", view)
         self.assertIn("t('状态暂时无法读取，请刷新页面后再试。')", view)
         for copy in (
-            '校园网与 F50', '仅使用校园网', '仅使用 F50',
-            '校园网优先，断线切到 F50', 'F50 优先，断线切到校园网',
+            '多设备自由切换', '仅使用线路 A', '仅使用线路 B',
+            '线路 A 优先，断线切到线路 B', '线路 B 优先，断线切到线路 A',
             '按权重分配新连接', '双线路管理设置', '出口策略',
-            '线路接口', '校园网认证', '立即检查并认证', '撤销修改',
-            '保存并应用', '清除已保存的密码', '校园网权重', 'F50 权重',
+            '线路接口', '线路 A 认证', '立即检查并认证', '撤销修改',
+            '保存并应用', '清除已保存的密码', '线路 A 权重', '线路 B 权重',
             'IPv4 出口', 'IPv6 出口', '当前账号只能查看状态。', '测试线路延迟',
 			'流量限额状态无效，已暂停自动限额切换。请检查路由器上的限额状态文件。',
         ):
@@ -75,28 +75,28 @@ if (t('unknown') !== 'unknown') process.exit(3);
         translated = (
             '首次启用前请检查',
             '请保持从 LAN/Wi-Fi 管理路由器，首次不要走待切换的 WAN。',
-            '在“网络 → 接口”确认校园网与 F50 是两条不同的逻辑上联，且不要选择 LAN。',
+            '在“网络 → 接口”确认两条线路对应不同的逻辑接口，且不要选择 LAN。',
             '先启用单线路并确认状态，再切换到主备或均衡。',
             'IPv6 双线需事先具备 NAT66 和各自默认路由，插件不会代开。',
             '这里选择两条上联接口，请使用 WAN 或 USB 上联，不要选择 LAN。',
             'IPv6 需要上联提供可用地址和默认路由。主备与均衡还需要两条线路各自具备可用的 NAT66 或前缀配置，插件不会代为开启。',
-            '更换账号、认证地址或校园网接口时，请重新输入密码或清除旧密码。密码保存在路由器上，不会回显。校园网 HTTP 认证会明文传输密码，请使用可信网络或 HTTPS 管理路由器。',
-            '两条线路都在线时，预计新连接比例为校园网 %s、F50 %s。',
+            '更换账号、认证地址或线路 A 接口时，请重新输入密码或清除旧密码。密码保存在路由器上，不会回显。线路 A HTTP 认证会明文传输密码，请使用可信网络或 HTTPS 管理路由器。',
+            '两条线路都在线时，预计新连接比例为线路 A %s、线路 B %s。',
             '权重应为 1 到 100 的整数。',
             '有未保存的更改。请保存并应用，或撤销修改后再离开此页面。',
         )
         for copy in translated:
             self.assertIn(f"t('{copy}')", view)
         self.assertNotIn("el('summary', {}, '首次启用前检查')", view)
-        self.assertNotIn("'两条线路都在线时，预计新连接比例为校园网 ' + pct", view)
+        self.assertNotIn("'两条线路都在线时，预计新连接比例为线路 A ' + pct", view)
         self.assertNotIn("'权重应为 1 到 100 的整数。';", view)
 
 
     def test_validation_and_submit_copy_uses_translation_helper(self):
         view = VIEW.read_text()
         translated = (
-            '更换账号、校园网接口或认证地址后，请重新输入密码或清除已保存的密码。',
-            '校园网与 F50 不能共用同一个接口。',
+            '更换账号、线路 A 接口或认证地址后，请重新输入密码或清除已保存的密码。',
+            '两条线路不能共用同一个接口。',
             '每条启用的 IPv4 和 IPv6 上联都需要独立的逻辑接口。',
             '请修正此字段。',
             '保存并应用请求超时，结果未知。请刷新状态，确认设置是否已应用后再试。',
@@ -175,22 +175,22 @@ if (t('unknown') !== 'unknown') process.exit(3);
         self.assertIn('focusInvalid(form)', view)
         self.assertIn("statusLine.setAttribute('role', 'status')", view)
         self.assertIn("statusMeta = el('small', {'class':'cdw-status-meta'})", view)
-        self.assertIn("t(' · 上次校园网检测 ')", view)
+        self.assertIn("t(' · 上次线路 A 检测 ')", view)
         self.assertIn("t(' · 本页状态读取 ')", view)
-        self.assertNotIn("t(' · 校园网检测 ')", view)
+        self.assertNotIn("t(' · 线路 A 检测 ')", view)
         self.assertNotIn("t(' · 状态刷新 ')", view)
         self.assertIn('页面显示已安装的策略和最近一次线路检查结果，单个连接的实际出口请查看线路诊断。读取暂时失败时，刷新页面或重新测试线路即可。', view)
         self.assertIn("q.campus_status === '状态无效'", view)
-        self.assertIn('校园网已用 %s / %s MiB，F50 已用 %s / %s MiB。校园网：%s，F50：%s。', view)
+        self.assertIn('线路 A 已用 %s / %s MiB，线路 B 已用 %s / %s MiB。线路 A：%s，线路 B：%s。', view)
         self.assertNotIn("statusMeta = el('small', {'aria-hidden':'true'})", view)
         self.assertIn('IPv4 出口策略', view)
-        self.assertIn('校园网 IPv4', view)
+        self.assertIn('线路 A IPv4', view)
         self.assertIn("setAttribute('role', failed ? 'alert'", view)
         self.assertIn("el('details', {class:'cdw-onboarding'}", view)
         self.assertIn("t('首次启用前请检查')", view)
         self.assertIn("c[k] + t('（当前不可选）')", view)
         self.assertIn('LAN/Wi-Fi 管理路由器', view)
-        self.assertIn('两条不同的逻辑上联', view)
+        self.assertIn('两条线路对应不同的逻辑接口', view)
         self.assertIn('先启用单线路并确认状态', view)
         self.assertIn('NAT66 和各自默认路由', view)
         self.assertIn('cdw-dirty-banner', view)
@@ -367,9 +367,9 @@ class NativeRpc(unittest.TestCase):
         self.assertIn("loginButton.setAttribute('aria-describedby', 'cdw-message cdw-login-hint')", view)
         self.assertIn("t('请先保存当前配置。')", view)
         self.assertIn("t('请先启用双线路管理。')", view)
-        self.assertIn("t('请先选择校园网和 F50 两条上联接口。')", view)
-        self.assertIn("t('校园网和 F50 不能使用同一个接口。')", view)
-        self.assertIn("t('当前只使用 F50。选择包含校园网的出口策略并保存后，才能手动认证。')", view)
+        self.assertIn("t('请先选择线路 A 和线路 B 两条上联接口。')", view)
+        self.assertIn("t('线路 A 和线路 B 不能使用同一个接口。')", view)
+        self.assertIn("t('当前只使用 线路 B。选择包含线路 A的出口策略并保存后，才能手动认证。')", view)
 
 @unittest.skipUnless(os.environ.get('CDW_BROWSER_TESTS')=='1','set CDW_BROWSER_TESTS=1 with playwright + chromium')
 class BrowserView(unittest.TestCase):
@@ -391,7 +391,7 @@ class BrowserView(unittest.TestCase):
                   window.poll={entries:[],add:cb=>{window.poll.entries.push(cb);cb();return cb;},remove:cb=>{window.poll.entries=window.poll.entries.filter(x=>x!==cb);}};window.rpc={declare:d=>async(...args)=>{
                     window.calls.push(d.method);
                     if(d.method==='get')return {config:window.fixture,revision:'initial',interfaces:['campus','wwan','campus6','wwan6']};
-                    if(d.method==='status')return {v4:'校园网',v6:'阻止外网',auth:'已认证',detail:'<not-html>',campus:'接口未就绪',f50:'已获取地址和默认路由',checked:'12:00'};
+                    if(d.method==='status')return {v4:'线路 A',v6:'阻止外网',auth:'已认证',detail:'<not-html>',campus:'接口未就绪',f50:'已获取地址和默认路由',checked:'12:00'};
                     if(d.method==='apply'){window.saved=args;if(window.rejectApply)return {ok:false,message:'配置未应用'};}
                     return {ok:true,message:'已应用。',revision:'saved'};
                   }};
@@ -422,7 +422,7 @@ class BrowserView(unittest.TestCase):
                 self.assertFalse(page.evaluate("document.querySelector('form').checkValidity()"))
                 page.select_option('#cdw-f50_v6','wwan6');page.fill('#cdw-campus_weight','3')
                 self.assertTrue(page.locator('#cdw-campus_weight').is_visible())
-                self.assertIn('校园网 75%', page.inner_text('.cdw'))
+                self.assertIn('线路 A 75%', page.inner_text('.cdw'))
                 page.get_by_text('刷新状态').click()
                 self.assertEqual(page.input_value('#cdw-campus_weight'),'3')
                 if os.environ.get('CDW_SCREENSHOT_DIR'):
@@ -472,7 +472,7 @@ class BrowserView(unittest.TestCase):
                 if(d.method==='get')return {config:window.fixture,revision:'initial',interfaces:['campus','wwan','campus6','wwan6']};
                 if(d.method==='status'){
                   if(window.statusDeferred)return new Promise(resolve=>window.statusResolvers.push(resolve));
-                  return {v4:'校园网',v6:'阻止外网',auth:'已认证',detail:'当前',campus:'接口未就绪',f50:'已获取地址和默认路由'};
+                  return {v4:'线路 A',v6:'阻止外网',auth:'已认证',detail:'当前',campus:'接口未就绪',f50:'已获取地址和默认路由'};
                 }
                 if(d.method==='apply'){
                   window.saved=args;
@@ -539,7 +539,7 @@ class BrowserView(unittest.TestCase):
             if(d.method==='status') {
               if (window.delayStatus)
                 return new Promise(resolve=>{window.resolveLate=resolve;});
-              return {v4:'校园网',v6:'阻止外网',auth:'已认证',
+              return {v4:'线路 A',v6:'阻止外网',auth:'已认证',
                       detail:'fresh status',campus:'接口未就绪',
                       f50:'已获取地址和默认路由',checked:'12:00'};
             }

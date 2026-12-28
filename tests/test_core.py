@@ -171,7 +171,7 @@ class Core(unittest.TestCase):
         self.cli('apply',False); self.assertFalse((self.t/'running').exists())
     def test_status_checks_healthy_kernel_not_old_ui_state(self):
         self.cli('apply'); status=self.cli('status').stdout
-        self.assertIn('v4=校园网',status); self.assertIn('v6=已阻止',status); self.assertNotIn('规则异常',status)
+        self.assertIn('v4=线路 A',status); self.assertIn('v6=已阻止',status); self.assertNotIn('规则异常',status)
         (self.t/'postfail').touch(); self.assertIn('v4=规则异常', self.cli('status').stdout)
     def test_unselected_f50_management_is_only_gateway(self):
         self.change(mode4='campus'); self.cli('apply'); guard=(self.t/'nft').read_text()
@@ -439,7 +439,7 @@ class Core(unittest.TestCase):
         (self.t/'weights').write_text('--comment "campus 3 3"\n--comment "f50 2 5"\n')
         status = self.cli('status').stdout
         self.assertIn('外网检测未通过', status)
-        self.assertIn('校园网 60% / F50 40%', status)
+        self.assertIn('线路 A 60% / 线路 B 40%', status)
 
     def test_ipv6_only_checks_selected_names(self):
         (self.t/'pd-wan').touch()

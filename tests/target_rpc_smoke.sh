@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
-# Optional: 24.10 R3G rootfs with this IPK installed + a static qemu-mipsel.
+# Optional: 24.10 target rootfs with this IPK installed + a static qemu-mipsel.
 # Uses real MIPS ucode and libuci. Only the apply/status shell command is a stub.
 # The read-only rootfs and disposable UCI config never modify router settings.
 set -euo pipefail
@@ -8,10 +8,10 @@ set -euo pipefail
 # Opt in through arguments locally, or through CI variables. CI always invokes
 # this entry point so an unavailable disposable rootfs is visible as skipped.
 if [[ $# -eq 0 ]]; then
-  if [[ -n ${CDW_R3G_ROOTFS:-} && -n ${CDW_STATIC_QEMU_MIPSEL:-} ]]; then
-    set -- "$CDW_R3G_ROOTFS" "$CDW_STATIC_QEMU_MIPSEL"
+  if [[ -n ${CDW_TARGET_ROOTFS:-} && -n ${CDW_STATIC_QEMU_MIPSEL:-} ]]; then
+    set -- "$CDW_TARGET_ROOTFS" "$CDW_STATIC_QEMU_MIPSEL"
   else
-    echo "R3G MIPS RPC smoke skipped: set CDW_R3G_ROOTFS and CDW_STATIC_QEMU_MIPSEL to run it."
+    echo "target MIPS RPC smoke skipped: set CDW_TARGET_ROOTFS and CDW_STATIC_QEMU_MIPSEL to run it."
     exit 0
   fi
 fi

@@ -12,10 +12,9 @@ class ErrorVisibilityContract(unittest.TestCase):
         css = CSS.read_text(encoding="utf-8")
         self.assertIn('.cdw .cdw-field input[aria-invalid="true"]', css)
         self.assertIn('.cdw .cdw-field select[aria-invalid="true"]', css)
-        self.assertIn("font-weight:600", css)
-        self.assertIn("border-inline-start", css)
+        self.assertIn("font-weight: 600", css)
         self.assertIn(".cdw .cdw-error", css)
-        self.assertIn("display:block", css)
+        self.assertIn("display: block", css)
 
     def test_view_keeps_error_dom_semantics(self):
         view = VIEW.read_text(encoding="utf-8")

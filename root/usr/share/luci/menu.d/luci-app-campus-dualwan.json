@@ -1,6 +1,6 @@
 {
   "admin/network/campus-dualwan": {
-    "title": "校园网与 F50",
+    "title": "多设备自由切换",
     "order": 85,
     "action": { "type": "view", "path": "campus-dualwan" },
     "depends": { "acl": [ "luci-app-campus-dualwan" ] }

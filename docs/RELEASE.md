@@ -76,20 +76,19 @@ runtime path works on a router.
 
 The normal **Test and build** workflow runs shell/JavaScript syntax checks,
 unit tests, deterministic package builds, and BUILDINFO validation for both
-SDKs. ucode syntax and the R3G MIPS RPC smoke test are optional capabilities:
+SDKs. ucode syntax and the target-router MIPS RPC smoke test are optional capabilities:
 they are skipped when the runner fixtures/tools are not configured. The
 Playwright BrowserView job runs only after a manual dispatch with
 `browser_tests=true`; a normal push or pull request does not run it.
 
 CI and the draft release are not substitutes for hardware acceptance. Before
-publishing, test on the actual supported devices (at least the R3G and F50
-where applicable), with a rollback path:
+publishing, test the actual supported router and both uplinks where applicable, with a rollback path:
 
 - install, enable, disable, upgrade, and remove the package;
 - verify LuCI pages and rpcd authentication/ready/status behavior;
 - exercise both WAN/USB identity modes and the expected quarantine/restore
   behavior;
-- verify campus portal login, DNS/DHCP, routing, IPv6-PD/NAT66, and any
+- verify uplink authentication portal login, DNS/DHCP, routing, IPv6-PD/NAT66, and any
   hardware-offload expectations;
 - capture logs and the tested firmware/configuration for the release record.
 

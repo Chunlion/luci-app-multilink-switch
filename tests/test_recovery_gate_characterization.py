@@ -119,8 +119,8 @@ class RecoveryOwnershipGateCharacterization(test_core.Core):
 
         status = self.cli("status")
         self.assertIn("v4=规则异常", status.stdout)
-        self.assertNotIn("v4=校园网", status.stdout)
-        self.assertNotIn("v4=F50", status.stdout)
+        self.assertNotIn("v4=线路 A", status.stdout)
+        self.assertNotIn("v4=线路 B", status.stdout)
         self.assertNotIn("外网检测通过", status.stdout)
 
         # A captive portal must not be probed or submitted credentials while
