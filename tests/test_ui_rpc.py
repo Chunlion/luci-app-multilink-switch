@@ -87,6 +87,23 @@ if (t('unknown') !== 'unknown') process.exit(3);
         self.assertNotIn("'两条线路都在线时，预计新连接比例为校园网 ' + pct", view)
         self.assertNotIn("'权重应为 1 到 100 的整数。';", view)
 
+
+    def test_validation_and_submit_copy_uses_translation_helper(self):
+        view = VIEW.read_text()
+        translated = (
+            '更换账号、校园网接口或认证地址后，请重新输入密码或清除已保存的密码。',
+            '校园网与 F50 不能共用同一个接口。',
+            '每条启用的 IPv4 和 IPv6 上联都需要独立的逻辑接口。',
+            '请修正此字段。',
+            '保存并应用请求超时，结果未知。请刷新状态，确认设置是否已应用后再试。',
+            '未收到路由器确认；请刷新页面，核对已保存的设置后再试。',
+        )
+        for copy in translated:
+            self.assertIn(f"t('{copy}')", view)
+        self.assertNotIn("invalid.validationMessage || '请修正此字段。'", view)
+        self.assertNotIn("notify('保存并应用请求超时", view)
+        self.assertNotIn("notify('未收到路由器确认；", view)
+
     def test_scoped_acl_and_menu(self):
         acl = json.loads((PROJ/'root/usr/share/rpcd/acl.d/luci-app-campus-dualwan.json').read_text())
         rule = acl['luci-app-campus-dualwan']
