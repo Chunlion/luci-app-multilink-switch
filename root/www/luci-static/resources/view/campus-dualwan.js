@@ -8,7 +8,7 @@ const api = (method, params) => rpc.declare({
 });
 const getConfig = api('get'), getStatus = api('status'), getProbe = api('probe');
 const applyConfig = api('apply', ['config', 'password_action', 'password', 'revision']), login = api('login');
-const STATUS_TIMEOUT_MS = 8000, PROBE_TIMEOUT_MS = 15000, ACTION_TIMEOUT_MS = 15000;
+const STATUS_TIMEOUT_MS = 8000, PROBE_TIMEOUT_MS = 30000, ACTION_TIMEOUT_MS = 15000, PROBE_REFRESH_MS = 15 * 60 * 1000;
 let activeCleanup = null;
 function withTimeout(promise, timeoutMs) {
 	let timer;
@@ -26,9 +26,9 @@ function isTimeout(error) { return !!error && error.code === 'timeout'; }
 function t(message) { return typeof _ === 'function' ? _(message) : message; }
 
 const modes = [
-	['campus', t('只走校园网')], ['f50', t('只走 F50')],
-	['campus_first', t('校园网优先，断网切 F50')], ['f50_first', t('F50 优先，断网切校园网')],
-	['balance', t('按权重均衡分配新连接')]
+	['campus', t('仅使用校园网')], ['f50', t('仅使用 F50')],
+	['campus_first', t('校园网优先，断线切到 F50')], ['f50_first', t('F50 优先，断线切到校园网')],
+	['balance', t('按权重分配新连接')]
 ];
 
 function el(tag, attrs, ...children) {
@@ -62,9 +62,9 @@ function block(title, ...children) {
 }
 function stateTone(value) {
 	const text = String(value || '');
-	if (!text || text === '未知') return 'unknown';
+	if (!text || /未知|暂无数据/.test(text)) return 'unknown';
 	if (/规则异常|接口身份异常|已隔离|未连接|外网检测未通过|保护状态未确认/.test(text)) return 'error';
-	if (/待查询|未检测|未启用|未托管|未选择|未获取|缺少|未就绪|等待|正在检测|不可用|尚未/.test(text)) return 'pending';
+	if (/待查询|待更新|未检测|未启用|未托管|未选择|未获取|缺少|未就绪|等待|正在检测|不可用|尚未/.test(text)) return 'pending';
 	return 'ok';
 }
 
@@ -86,8 +86,10 @@ return view.extend({
 		const c = ro ? {} : loaded.config, names = ro ? [] : loaded.interfaces.filter(s => typeof s === 'string');
 		const controls = {}, states = {};
 		let busy = false, actionInFlight = false, dirty = false, revision = 0, savedRevision = loaded && loaded.revision;
+		const refreshButton = el('button',{class:'cbi-button cbi-button-neutral',type:'button'},t('刷新状态'));
+		const probeButton = el('button',{class:'cbi-button cbi-button-action',type:'button'},t('测试线路延迟'));
 		const onboarding = el('details', {class:'cdw-onboarding'},
-			el('summary', {}, t('首次启用前检查')),
+			el('summary', {}, el('span',{},t('首次启用前请检查')), el('span',{class:'cdw-chevron','aria-hidden':'true'},'⌄')),
 			el('ul', {},
 				el('li', {}, t('请保持从 LAN/Wi-Fi 管理路由器，首次不要走待切换的 WAN。')),
 				el('li', {}, t('在“网络 → 接口”确认校园网与 F50 是两条不同的逻辑上联，且不要选择 LAN。')),
@@ -95,33 +97,48 @@ return view.extend({
 				el('li', {}, t('IPv6 双线需事先具备 NAT66 和各自默认路由，插件不会代开。'))));
 		const root = el('div', {class:'cdw'},
 			el('link', {rel:'stylesheet', href:L.resource('view/campus-dualwan.css')}),
-			el('div', {class:'cdw-intro'},
+			el('header', {class:'cdw-header'},
+				el('div', {class:'cdw-intro'},
 				el('h1', {}, t('校园网与 F50')),
-				el('p', {class:'cdw-lead'}, t('设备始终连同一个 Wi-Fi。这里切换的是上网出口，不会修改 Wi-Fi 名称和密码。'))),
+				el('p', {class:'cdw-lead'}, t('设备始终连接同一个 Wi-Fi。页面只切换上网出口，不会更改 Wi-Fi 名称和密码。'))),
+				el('div',{class:'cdw-actions'},refreshButton,probeButton)),
 			onboarding);
 		const statusLine = el('p', {class:'cdw-note', role:'status', 'aria-live':'polite', 'aria-atomic':'true'});
 		const statusText = el('span', {}), statusMeta = el('small', {'class':'cdw-status-meta'});
 		statusLine.appendChild(statusText); statusLine.appendChild(statusMeta);
 		const note = el('p', {id:'cdw-message', role:'status', 'aria-live':'polite', 'aria-atomic':'true', tabindex:'-1', class:'cdw-msg'});
 		const dirtyBanner = el('div', {id:'cdw-dirty-banner', class:'cdw-dirty', role:'status', 'aria-live':'polite', 'aria-atomic':'true', hidden:'true'},
-			t('有未保存的更改。请保存并应用，或撤销编辑后再离开此页面。'));
-		const grid = el('div', {class:'cdw-grid cdw-status-primary'}), links = el('div', {class:'cdw-grid cdw-status-links'}), statusCards = {};
-		for (const [k,label] of [['v4','IPv4 已安装策略'],['v6','IPv6 已安装策略'],['auth','校园网认证'],
-			['campus','校园网 IPv4 健康'],['f50','F50 IPv4 健康']]) {
-			states[k] = el('strong', {}, t('待查询'));
-			statusCards[k] = el('div', {class:'cdw-stat', 'data-state':'unknown'}, el('small', {}, t(label)), states[k]);
-			(k === 'campus' || k === 'f50' ? links : grid).appendChild(statusCards[k]);
+			t('有未保存的更改。请保存并应用，或撤销修改后再离开此页面。'));
+		const strategyGrid = el('div', {class:'cdw-strategy-grid'}), strategyCards = {}, statusCards = {};
+		for (const [k,label] of [['v4','IPv4 出口策略'],['v6','IPv6 出口策略']]) {
+			states[k] = el('strong', {class:'cdw-policy-value'}, t('待更新'));
+			const meta = el('small', {class:'cdw-card-meta'}, t('等待读取'));
+			strategyCards[k] = el('div', {class:'cdw-policy-card', 'data-state':'unknown'},
+				el('span', {class:'cdw-eyebrow'}, t(label)), states[k], meta);
+			strategyCards[k].meta = meta; strategyGrid.appendChild(strategyCards[k]); statusCards[k] = strategyCards[k];
 		}
-		const refreshButton = el('button',{class:'cbi-button cbi-button-neutral',type:'button'},t('刷新状态'));
-		const probeButton = el('button',{class:'cbi-button cbi-button-action',type:'button'},t('测量双线路延迟'));
-		const probeMeta = el('p',{class:'cdw-note',role:'status','aria-live':'polite'});
+		states.auth = el('span',{class:'cdw-badge','data-state':'unknown'},t('待更新')); statusCards.auth = states.auth;
+		const probeMeta = el('p',{class:'cdw-note cdw-probe-meta',role:'status','aria-live':'polite'},t('页面打开后自动测试，每 15 分钟更新一次。'));
 		const quotaSummary = el('p',{class:'cdw-note cdw-boundary',role:'status','aria-live':'polite'},t('流量限额状态等待读取。'));
-		const probeGrid = el('div',{class:'cdw-grid cdw-latency'}), probeCards = {};
-		for (const [key,label] of [['campus_ipv4','校园网 IPv4'],['campus_ipv6','校园网 IPv6'],['f50_ipv4','F50 IPv4'],['f50_ipv6','F50 IPv6']]) {
-			const value = el('strong',{},t('未测量'));
-			const card = el('div',{class:'cdw-stat','data-state':'unknown'},el('small',{},t(label)),value);
-			probeCards[key] = {card,value}; probeGrid.appendChild(card);
+		const lineGrid = el('div',{class:'cdw-line-grid'}), lineCards = {}, probeCards = {};
+		function metric(role, family, label) {
+			const value = el('strong',{class:'cdw-latency-value'},t('待更新'));
+			const status = el('span',{class:'cdw-metric-status','data-state':'unknown'},t('等待测试'));
+			const ip = el('small',{class:'cdw-exit-ip'},t('出口地址：待更新'));
+			const card = el('div',{class:'cdw-metric','data-state':'unknown'},
+				el('div',{class:'cdw-metric-head'},el('span',{},t(label)),status),value,ip);
+			probeCards[role + '_' + family] = {card,value,ip,status}; return card;
 		}
+		function lineCard(role, label, auth) {
+			const badge = el('span',{class:'cdw-badge','data-state':'unknown'},t('待更新'));
+			const badges = el('div',{class:'cdw-line-badges'},badge);
+			if (auth) badges.appendChild(states.auth);
+			const card = el('article',{class:'cdw-line-card','data-state':'unknown'},
+				el('div',{class:'cdw-line-card-head'},el('div',{},el('h3',{},t(label)),el('p',{class:'cdw-line-caption'},t('最近一次线路检查结果'))),badges),
+				el('div',{class:'cdw-metric-grid'},metric(role,'ipv4',label + ' IPv4'),metric(role,'ipv6',label + ' IPv6')));
+			states[role] = badge; lineCards[role] = {card,badge}; statusCards[role] = card; lineGrid.appendChild(card);
+		}
+		lineCard('campus','校园网',true); lineCard('f50','F50',false);
 		let lastStatusText = '';
 		function announceStatus(message) {
 			if (message !== lastStatusText) {
@@ -134,22 +151,27 @@ return view.extend({
 			statusLine.setAttribute('role', 'status');
 			statusLine.setAttribute('aria-live', 'polite');
 			if (failed) {
-				announceStatus(s && s.error ? t('状态读取失败：') + s.error + t('（不代表线路断网）') : t('状态读取失败，不代表线路断网。'));
+				announceStatus(s && s.error ? t('状态读取失败：') + s.error : t('状态暂时无法读取，请刷新页面后再试。'));
 				statusMeta.textContent = '';
-				Object.keys(states).forEach(k => {
-					states[k].textContent = t('未知');
+				Object.keys(statusCards).forEach(k => {
+					states[k].textContent = t('暂无数据');
+					states[k].setAttribute('data-state', 'unknown');
 					statusCards[k].setAttribute('data-state', 'unknown');
 				});
+				Object.values(lineCards).forEach(({badge}) => { badge.textContent=t('暂无数据'); badge.setAttribute('data-state','unknown'); });
 				return;
 			}
-			Object.keys(states).forEach(k => {
-				const value = typeof s[k] === 'string' && s[k] || t('未知');
+			for (const k of ['v4','v6','auth','campus','f50']) {
+				const value = typeof s[k] === 'string' && s[k] || t('暂无数据');
 				states[k].textContent = value;
+				states[k].setAttribute('data-state', stateTone(value));
 				statusCards[k].setAttribute('data-state', stateTone(value));
-			});
-			announceStatus(typeof s.detail === 'string' && s.detail || t('已读取状态；实际单连接出口请以线路诊断为准。'));
+				if (lineCards[k]) lineCards[k].badge.textContent = value;
+			}
+			announceStatus(typeof s.detail === 'string' && s.detail || t('状态已更新，单个连接的实际出口请查看线路诊断。'));
 			statusMeta.textContent = [s.checked && t(' · 上次校园网检测 ') + s.checked,s.updated && t(' · 本页状态读取 ') + s.updated]
 				.filter(v => typeof v === 'string' && v).join('');
+			for (const k of ['v4','v6']) strategyCards[k].meta.textContent = s.updated ? t('读取时间 · ') + s.updated : t('等待读取');
 			const q = s.quota;
 			if (!q) quotaSummary.textContent = t('流量限额状态等待读取。');
 			else if (q.campus_status === '状态无效' || q.f50_status === '状态无效')
@@ -162,22 +184,26 @@ return view.extend({
 		}
 		function showProbe(p) {
 			if (!p || p.ok === false) {
-				probeMeta.textContent = p && p.error ? t('延迟测量失败：') + p.error : t('延迟测量失败，请稍后重试。');
-				Object.values(probeCards).forEach(({card,value}) => { value.textContent=t('未知'); card.setAttribute('data-state','unknown'); });
+				probeMeta.textContent = p && p.error ? t('线路测试失败：') + p.error : t('线路测试失败，请稍后再试。');
+				Object.values(probeCards).forEach(({card,value,ip,status}) => { value.textContent=t('暂无数据'); ip.textContent=t('出口地址：暂无数据'); status.textContent=t('暂不可用'); card.setAttribute('data-state','unknown'); });
 				return;
 			}
 			for (const [key, role, family] of [['campus_ipv4','campus','ipv4'],['campus_ipv6','campus','ipv6'],['f50_ipv4','f50','ipv4'],['f50_ipv6','f50','ipv6']]) {
 				const item = p[role] && p[role][family], out = probeCards[key];
+				out.ip.textContent = t('出口地址：') + (item && item.exit_ip ? item.exit_ip : t('暂无地址'));
+				out.status.textContent = item && item.status ? t(item.status === 'online' ? '在线' : item.status) : t('待更新');
 				if (!item || item.status !== 'online' || typeof item.latency_ms !== 'number') {
-					out.value.textContent = item && item.status ? t(item.status) : t('未就绪');
+					out.value.textContent = item && item.status ? t(item.status) : t('待更新');
 					out.card.setAttribute('data-state', item && item.status === 'offline' ? 'error' : 'pending'); continue;
 				}
-				out.value.textContent = item.latency_ms + ' ms'; out.card.setAttribute('data-state','ok');
+				out.value.textContent = item.latency_ms + ' ms';
+				out.value.setAttribute('data-latency', item.latency_ms < 50 ? 'fast' : item.latency_ms > 150 ? 'slow' : 'normal');
+				out.card.setAttribute('data-state','ok');
 			}
-			probeMeta.textContent = t('已完成线路测量，时间：') + (p.measured_at || t('未知'));
+			probeMeta.textContent = t('线路测试完成 · ') + (p.measured_at || t('时间未知')) + t(' · 每 15 分钟自动更新');
 		}
 		let refreshPending = false, pendingRefresh = null, needsRefresh = false;
-		let disposed = false, pollEntry = null, seenConnected = false;
+		let disposed = false, pollEntry = null, seenConnected = false, probePending = false, probeNeedsRefresh = false, probeTimer = null;
 		let onVisibilityChange = null, onFocus = null, onBeforeUnload = null;
 		let beforeUnloadAttached = false;
 		onBeforeUnload = ro ? null : event => {
@@ -228,8 +254,23 @@ return view.extend({
 				if (typeof poll.remove === 'function') poll.remove(pollEntry);
 				pollEntry = null;
 			}
+			if (probeTimer) { clearInterval(probeTimer); probeTimer = null; }
 			if (activeCleanup === cleanup) activeCleanup = null;
 		};
+		async function refreshProbe(manual) {
+			if (disposed || isDetached()) { cleanup(); return; }
+			if (typeof document !== 'undefined' && document.hidden) { probeNeedsRefresh = true; return; }
+			if (probePending) return;
+			probePending = true; probeNeedsRefresh = false;
+			if (manual) { probeButton.disabled = true; probeButton.textContent = t('测试中…'); }
+			probeMeta.textContent = t('正在测试两条线路，请稍候。');
+			try { showProbe(await withTimeout(getProbe(), PROBE_TIMEOUT_MS)); }
+			catch (error) { showProbe({ok:false,error:isTimeout(error) ? t('线路测试超时。') : t('没有收到线路测试结果。')}); }
+			finally {
+				probePending = false;
+				if (!disposed && manual) { probeButton.disabled = false; probeButton.textContent = t('测试线路延迟'); }
+			}
+		}
 		function refresh(force) {
 			if (disposed || isDetached()) {
 				cleanup();
@@ -291,27 +332,26 @@ return view.extend({
 				refresh(true);
 			}
 		};
-		onVisibilityChange = () => refreshWhenVisible();
+		onVisibilityChange = () => { refreshWhenVisible(); if (!document.hidden && probeNeedsRefresh) refreshProbe(false); };
 		onFocus = () => refreshWhenVisible();
 		document.addEventListener('visibilitychange', onVisibilityChange);
 		window.addEventListener('focus', onFocus);
 		activeCleanup = cleanup;
 		refreshButton.addEventListener('click', () => refresh());
-		probeButton.addEventListener('click', async () => {
-			if (probeButton.disabled || disposed) return;
-			probeButton.disabled = true; probeButton.textContent = t('测量中…'); probeMeta.textContent = t('正在分别绑定两条上联测量，请稍候。');
-			try { showProbe(await withTimeout(getProbe(), PROBE_TIMEOUT_MS)); }
-			catch (error) { showProbe({ok:false,error:isTimeout(error) ? t('延迟测量超时。') : t('未收到延迟测量结果。')}); }
-			finally { if (!disposed) { probeButton.disabled = false; probeButton.textContent = t('测量双线路延迟'); } }
-		});
+		probeButton.addEventListener('click', () => { if (!probeButton.disabled) refreshProbe(true); });
 		show(data[1]);
-		root.appendChild(block(t('当前线路与状态'),
-			el('p',{class:'cdw-section-intro'},t('IPv4 和 IPv6 卡片显示已安装策略当前选中的出口；线路卡片显示接口、地址、默认路由和外网健康判定。')),
-			grid, links, el('div',{class:'cdw-footer'},probeButton), probeGrid, probeMeta,
-			el('p',{class:'cdw-note cdw-boundary', role:'note'},t('延迟测量只用于显示，不会擅自改变主备或均衡规则。主备按线路健康切换，均衡按权重分配新连接。')),
-			el('p',{class:'cdw-note', role:'note'},t('策略卡表示已安装的出口规则；健康卡和认证卡表示当前探测状态，两者不等同于单个连接的实际出口。 检测记录时间不等于当前线路健康；读取失败不代表线路断网。')),
-			el('div',{class:'cdw-footer'},refreshButton,statusLine)));
-		if (ro) { root.appendChild(el('p',{},t('当前账号仅可查看状态。'))); addPoll(); return root; }
+		root.appendChild(block(t('当前线路状态'),
+			el('p',{class:'cdw-section-intro'},t('这里集中显示当前安装的出口策略、两条线路状态、延迟和公网出口地址。')),
+			strategyGrid,
+			el('div',{class:'cdw-status-row'},statusLine,statusMeta),
+			lineGrid,
+			probeMeta,
+			el('details',{class:'cdw-explanation'},el('summary',{},t('查看策略与测试说明'),el('span',{class:'cdw-chevron','aria-hidden':'true'},'⌄')),
+				el('p',{},t('页面显示已安装的策略和最近一次线路检查结果，单个连接的实际出口请查看线路诊断。读取暂时失败时，刷新页面或重新测试线路即可。')),
+				el('p',{},t('延迟测试只负责展示结果，不会改变主备或均衡规则。主备只为新连接选择可用线路，均衡按权重分配新连接。')))));
+		probeTimer = setInterval(() => refreshProbe(false), PROBE_REFRESH_MS);
+		refreshProbe(false);
+		if (ro) { root.appendChild(el('p',{},t('当前账号只能查看状态。'))); addPoll(); return root; }
 		const form = el('form', {autocomplete:'off'});
 		const box = el('fieldset', {class:'cdw-box'}, el('legend', {class:'cdw-legend'}, t('双线路管理设置')));
 		['enabled','auto_login'].forEach(k => { controls[k] = input(k,'checkbox',c[k]); });
@@ -330,23 +370,29 @@ return view.extend({
 		const ratio = el('p',{class:'cdw-note cdw-ratio'});
 		const weights = el('div',{class:'cdw-grid'},
 			field(t('校园网权重'), controls.campus_weight), field(t('F50 权重'), controls.f50_weight));
-		const toggleRow = (n,title) => el('label',{class:'cdw-toggle', for:n.id},n,title);
+		const toggleRow = (n,title) => el('label',{class:'cdw-toggle', for:n.id},n,
+			el('span',{class:'cdw-switch','aria-hidden':'true'}),el('span',{class:'cdw-toggle-label'},title));
 		box.appendChild(block(t('出口策略'),
-			el('p',{class:'cdw-section-intro'},t('先选择 IPv4 和 IPv6 的出口方式，再决定是否启用自动认证。')),
+			el('p',{class:'cdw-section-intro'},t('选择 IPv4 和 IPv6 的出口方式。')),
 			toggleRow(controls.enabled,t('启用双线路管理')),
 			el('div',{class:'cdw-grid'},
-				field(t('IPv4 出口'),controls.mode4,t('固定模式不会自动回退；优先模式只为新连接切换到备用线路；均衡按权重分配新连接，已有连接不会迁移。')),
-				field(t('IPv6 出口'),controls.mode6,t('禁用表示阻止受管 LAN 使用 IPv6 外网；其余模式与 IPv4 相同。'))),
-			weights, ratio, el('p',{class:'cdw-note'},t('按连接分配，不会叠加单次下载的带宽。切换公网 IP 后，已有连接可能需要重连；选用 F50 会消耗其流量。'))));
+				field(t('IPv4 出口'),controls.mode4), field(t('IPv6 出口'),controls.mode6)),
+			weights, ratio,
+			el('details',{class:'cdw-inline-help'},el('summary',{},t('查看出口策略说明'),el('span',{class:'cdw-chevron','aria-hidden':'true'},'⌄')),
+				el('p',{},t('固定模式只使用选中的线路。优先模式只为新连接切换到备用线路，均衡模式按权重分配新连接。已有连接不会迁移，切换公网地址后可能需要重新连接。')))));
 		box.appendChild(block(t('每日流量限额'),
-			toggleRow(controls.quota_auto_switch,t('达到限额后自动切换新连接')),
+			toggleRow(controls.quota_auto_switch,t('达到限额后切换新连接')),
 			el('div',{class:'cdw-grid'},field(t('校园网额度（MiB/日，0 不限）'),controls.campus_quota_mb),field(t('F50 额度（MiB/日，0 不限）'),controls.f50_quota_mb)),
-			el('p',{class:'cdw-note'},t('按路由器本地自然日统计每条上联的收发流量。达到额度后只切换新连接，已有连接继续保持；固定模式也会按限额阻止超额线路，因此需要主备或均衡才能自动换到另一条线路。断电前未写入的极少量流量无法精确恢复。状态文件损坏时会停止自动限额切换并提示状态无效。'),quotaSummary)));
-		box.appendChild(block(t('线路接口'), el('p',{class:'cdw-note'},t('选网络 → 接口里已有的上联网口，不要选 LAN。IPv6 单线需要可用的 LAN 委派前缀或已配置 NAT66；IPv6 主备与均衡要求两条上联已有 NAT66 及各自默认路由。插件不会替你打开 NAT66。')),
+			quotaSummary,
+			el('details',{class:'cdw-inline-help'},el('summary',{},t('查看限额说明'),el('span',{class:'cdw-chevron','aria-hidden':'true'},'⌄')),
+				el('p',{},t('限额按路由器本地日期统计每条线路的收发流量。达到额度后只影响新连接，已有连接继续保持。要自动切换到另一条线路，请使用主备或均衡模式。')))));
+		box.appendChild(block(t('线路接口'), el('p',{class:'cdw-section-intro'},t('这里选择两条上联接口，请使用 WAN 或 USB 上联，不要选择 LAN。')),
 			el('div',{class:'cdw-grid'},field(t('校园网 IPv4 接口'),mkIf('campus_iface',t('选择校园网接口'))),
 				field(t('F50 IPv4 接口'),mkIf('f50_iface',t('选择 USB 上联接口'))),
 				field(t('校园网 IPv6 接口'),mkIf('campus_v6',t('未指定'))),
-				field(t('F50 IPv6 接口'),mkIf('f50_v6',t('未指定'))))));
+				field(t('F50 IPv6 接口'),mkIf('f50_v6',t('未指定')))),
+			el('details',{class:'cdw-inline-help'},el('summary',{},t('查看 IPv6 接口说明'),el('span',{class:'cdw-chevron','aria-hidden':'true'},'⌄')),
+				el('p',{},t('IPv6 需要上联提供可用地址和默认路由。主备与均衡还需要两条线路各自具备可用的 NAT66 或前缀配置，插件不会代为开启。')))));
 		controls.portal_ip = input('portal_ip','text',c.portal_ip || '172.18.3.3',{maxlength:'15',inputmode:'decimal'});
 		controls.username = input('username','text',c.username,{maxlength:'128',autocomplete:'off'});
 		controls.interval = input('interval','number',c.interval || 30,{min:'30',max:'3600',step:'1'});
@@ -357,13 +403,14 @@ return view.extend({
 		const loginButton = el('button', {class:'cbi-button cbi-button-action',type:'button'},t('立即检查并认证'));
 		loginButton.setAttribute('aria-describedby', 'cdw-message cdw-login-hint');
 		box.appendChild(block(t('校园网认证'),
-			el('p',{class:'cdw-section-intro'},t('认证请求只绑定校园网上联；未使用校园网的策略不会触发自动认证。')),
-			toggleRow(controls.auto_login,t('确认会话过期时，使用保存的账号重新登录')),
-			el('div',{class:'cdw-grid'}, field(t('认证服务器 IPv4'),controls.portal_ip),
-				field(t('自动检查间隔（秒）'),controls.interval), field(t('校园网账号'),controls.username),field(t('密码'),pw)),
-			toggleRow(forget,t('清除已保存的密码')), el('p',{class:'cdw-note'},
-				t('更换账号、认证地址或校园网接口时，请重输或清除密码。密码保存在路由器上，不会回显。请在可信网络或 HTTPS 下管理路由器。校园网 HTTP 认证会明文传输密码。')),loginHint,loginButton));
-		const undo = el('button',{class:'cbi-button cbi-button-neutral',type:'button'},t('撤销编辑'));
+			el('p',{class:'cdw-section-intro'},t('认证请求只使用校园网上联。')),
+			toggleRow(controls.auto_login,t('会话过期后自动重新登录')),
+			el('div',{class:'cdw-grid'}, field(t('认证服务器地址（IPv4）'),controls.portal_ip),
+				field(t('检查间隔（秒）'),controls.interval), field(t('校园网账号'),controls.username),field(t('密码'),pw)),
+			toggleRow(forget,t('清除已保存的密码')),
+			el('details',{class:'cdw-inline-help'},el('summary',{},t('查看认证与密码说明'),el('span',{class:'cdw-chevron','aria-hidden':'true'},'⌄')),
+				el('p',{},t('更换账号、认证地址或校园网接口时，请重新输入密码或清除旧密码。密码保存在路由器上，不会回显。校园网 HTTP 认证会明文传输密码，请使用可信网络或 HTTPS 管理路由器。'))),loginHint,loginButton));
+		const undo = el('button',{class:'cbi-button cbi-button-neutral',type:'button'},t('撤销修改'));
 		const save = el('button',{class:'cbi-button cbi-button-positive',type:'submit'},t('保存并应用'));
 		box.appendChild(el('div',{class:'cdw-footer'}, save, undo));
 		form.appendChild(box); root.appendChild(dirtyBanner); root.appendChild(form); root.appendChild(note);
@@ -455,7 +502,7 @@ return view.extend({
 			if (loginReason) { loginHint.textContent = loginReason; loginHint.removeAttribute('hidden'); } else { loginHint.textContent = ''; loginHint.setAttribute('hidden', 'true'); }
 			undo.disabled = actionInFlight || !dirty;
 			save.disabled = actionInFlight || (!dirty && !enabled);
-			save.textContent = busy ? t('处理中…') : dirty || !enabled ? t('保存并应用') : t('重新应用');
+			save.textContent = busy ? t('正在应用…') : dirty || !enabled ? t('保存并应用') : t('重新应用');
 		}
 		undo.addEventListener('click', () => {
 			if (busy) return;
@@ -464,7 +511,7 @@ return view.extend({
 				else n.value = c[k];
 			}
 			forget.checked = false; pw.value = '';
-			sync(); notify(t('已撤销未保存的编辑。'),false);
+			sync(); notify(t('已撤销未保存的修改。'),false);
 		});
 		controls.interval.required = controls.portal_ip.required = true;
 		const changed = () => { notify('',false); sync(); };

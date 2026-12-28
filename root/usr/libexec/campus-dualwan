@@ -1189,17 +1189,18 @@ probe_ping6() {
     fi
 }
 probe_result() {
-    local status=$1 device=$2 target=$3 detail=$4 latency=$5
+    local status=$1 device=$2 target=$3 detail=$4 latency=$5 exit_ip=$6
     json_add_string status "$status"
     json_add_string device "$device"
     json_add_string target "$target"
     if [ -n "$latency" ]; then json_add_int latency_ms "$latency"; else json_add_null latency_ms; fi
+    if [ -n "$exit_ip" ]; then json_add_string exit_ip "$exit_ip"; else json_add_null exit_ip; fi
     json_add_string measured_at "$PROBE_TIME"
     json_add_string detail "$detail"
 }
 probe_one() {
-    local family=$1 iface=$2 target=$3 st d address routes output latency rc
-    PROBE_STATUS=unconfigured PROBE_DEVICE= PROBE_DETAIL='interface not configured' PROBE_LATENCY=''
+    local family=$1 iface=$2 target=$3 st d address routes output latency rc ip_endpoint ip_family
+    PROBE_STATUS=unconfigured PROBE_DEVICE= PROBE_DETAIL='interface not configured' PROBE_LATENCY='' PROBE_EXIT_IP=''
     [ -n "$iface" ] || return 0
     iface_name "$iface" || { PROBE_STATUS=unconfigured; return 0; }
     st=$(nstat "$iface") || { PROBE_STATUS=unready; PROBE_DETAIL='interface status unavailable'; return 0; }
@@ -1238,14 +1239,24 @@ probe_one() {
     fi
     [ -n "$latency" ] || { PROBE_STATUS=error; PROBE_DETAIL='ping returned no measurable latency'; return 0; }
     PROBE_STATUS=online; PROBE_LATENCY=$latency; PROBE_DETAIL='measured successfully'
+    if command -v curl >/dev/null 2>&1; then
+        if [ "$family" = 4 ]; then ip_endpoint=https://api.ipify.org; ip_family=-4; else ip_endpoint=https://api6.ipify.org; ip_family=-6; fi
+        PROBE_EXIT_IP=$(curl -fsS "$ip_family" --interface "$d" --connect-timeout 3 --max-time 6 "$ip_endpoint" 2>/dev/null |
+            sed -n '1p' | tr -d '[:space:]')
+        if [ "$family" = 4 ]; then
+            printf '%s' "$PROBE_EXIT_IP" | grep -Eq '^[0-9]+([.][0-9]+){3}$' || PROBE_EXIT_IP=''
+        else
+            printf '%s' "$PROBE_EXIT_IP" | grep -Eq '^[0-9A-Fa-f:]+$' && printf '%s' "$PROBE_EXIT_IP" | grep -q ':' || PROBE_EXIT_IP=''
+        fi
+    fi
 }
 probe_line() {
     local role=$1 iface4=$2 iface6=$3
     json_add_object "$role"
     probe_one 4 "$iface4" 223.5.5.5
-    json_add_object ipv4; probe_result "$PROBE_STATUS" "$PROBE_DEVICE" 223.5.5.5 "$PROBE_DETAIL" "$PROBE_LATENCY"; json_close_object
+    json_add_object ipv4; probe_result "$PROBE_STATUS" "$PROBE_DEVICE" 223.5.5.5 "$PROBE_DETAIL" "$PROBE_LATENCY" "$PROBE_EXIT_IP"; json_close_object
     probe_one 6 "$iface6" 2400:3200::1
-    json_add_object ipv6; probe_result "$PROBE_STATUS" "$PROBE_DEVICE" 2400:3200::1 "$PROBE_DETAIL" "$PROBE_LATENCY"; json_close_object
+    json_add_object ipv6; probe_result "$PROBE_STATUS" "$PROBE_DEVICE" 2400:3200::1 "$PROBE_DETAIL" "$PROBE_LATENCY" "$PROBE_EXIT_IP"; json_close_object
     json_close_object
 }
 probe_json() {

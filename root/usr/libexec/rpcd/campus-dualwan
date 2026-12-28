@@ -59,8 +59,9 @@ function probeEntry(v) {
 	    type(v.measured_at)!='string' || length(v.measured_at)>32 ||
 	    type(v.detail)!='string' || length(v.detail)>128) return null;
 	if (v.latency_ms!=null && (type(v.latency_ms)!='int' || v.latency_ms<0 || v.latency_ms>60000)) return null;
+	if (v.exit_ip!=null && (type(v.exit_ip)!='string' || length(v.exit_ip)>64 || !match(v.exit_ip,/^[0-9A-Fa-f:.]+$/))) return null;
 	return {status:v.status,device:v.device,target:v.target,latency_ms:v.latency_ms,
-		measured_at:v.measured_at,detail:v.detail};
+		exit_ip:v.exit_ip,measured_at:v.measured_at,detail:v.detail};
 }
 function probe() {
 	let p=fs.popen(CLI+' probe 2>/dev/null','r');

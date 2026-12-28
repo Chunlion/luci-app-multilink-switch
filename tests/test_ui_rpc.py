@@ -28,7 +28,7 @@ BASE = dict(enabled=True, auto_login=True, mode4='campus_first', mode6='disabled
 BACKEND = """#!/bin/sh
 case "$1" in
 status) [ ! -e /tmp/status-fail ] || exit 7; echo '{"v4":"campus","v6":"blocked","auth":"未检测","detail":"fixture","updated":"now","password":"do-not-return","quota":{"date":"2026-12-28","campus_limit_mb":"0","f50_limit_mb":"0","campus_used_mb":"0.00","f50_used_mb":"0.00","campus_status":"使用中","f50_status":"使用中","auto_switch":"1"}}';;
-probe) echo '{"measured_at":"now","campus":{"ipv4":{"status":"online","device":"eth0","target":"223.5.5.5","latency_ms":3,"measured_at":"now","detail":"measured successfully"},"ipv6":{"status":"unready","device":"","target":"2400:3200::1","latency_ms":null,"measured_at":"now","detail":"no global IPv6 address"}},"f50":{"ipv4":{"status":"online","device":"eth1","target":"223.5.5.5","latency_ms":9,"measured_at":"now","detail":"measured successfully"},"ipv6":{"status":"offline","device":"eth1","target":"2400:3200::1","latency_ms":null,"measured_at":"now","detail":"ping failed"}}}';;
+        probe) echo '{"measured_at":"now","campus":{"ipv4":{"status":"online","device":"eth0","target":"223.5.5.5","latency_ms":3,"exit_ip":"203.0.113.10","measured_at":"now","detail":"measured successfully"},"ipv6":{"status":"unready","device":"","target":"2400:3200::1","latency_ms":null,"exit_ip":null,"measured_at":"now","detail":"no global IPv6 address"}},"f50":{"ipv4":{"status":"online","device":"eth1","target":"223.5.5.5","latency_ms":9,"exit_ip":"198.51.100.20","measured_at":"now","detail":"measured successfully"},"ipv6":{"status":"offline","device":"eth1","target":"2400:3200::1","latency_ms":null,"exit_ip":null,"measured_at":"now","detail":"ping failed"}}}';;
 apply) [ ! -e /tmp/delay ] || sleep 1; [ ! -e /tmp/fail ];;
 login) echo queued >/tmp/queued;;
 *) exit 2;;
@@ -45,14 +45,14 @@ class ViewContract(unittest.TestCase):
         )
         self.assertIsNotNone(helper)
         self.assertIn("t('设置读取超时，请刷新重试。')", view)
-        self.assertIn("t('状态读取失败，不代表线路断网。')", view)
+        self.assertIn("t('状态暂时无法读取，请刷新页面后再试。')", view)
         for copy in (
-            '校园网与 F50', '只走校园网', '只走 F50',
-            '校园网优先，断网切 F50', 'F50 优先，断网切校园网',
-            '按权重均衡分配新连接', '双线路管理设置', '出口策略',
-            '线路接口', '校园网认证', '立即检查并认证', '撤销编辑',
+            '校园网与 F50', '仅使用校园网', '仅使用 F50',
+            '校园网优先，断线切到 F50', 'F50 优先，断线切到校园网',
+            '按权重分配新连接', '双线路管理设置', '出口策略',
+            '线路接口', '校园网认证', '立即检查并认证', '撤销修改',
             '保存并应用', '清除已保存的密码', '校园网权重', 'F50 权重',
-            'IPv4 出口', 'IPv6 出口', '当前账号仅可查看状态。', '测量双线路延迟',
+            'IPv4 出口', 'IPv6 出口', '当前账号只能查看状态。', '测试线路延迟',
 			'流量限额状态无效，已暂停自动限额切换。请检查路由器上的限额状态文件。',
         ):
             self.assertIn(f"t('{copy}')", view)
@@ -73,16 +73,17 @@ if (t('unknown') !== 'unknown') process.exit(3);
     def test_visible_guidance_copy_uses_translation_helper(self):
         view = VIEW.read_text()
         translated = (
-            '首次启用前检查',
+            '首次启用前请检查',
             '请保持从 LAN/Wi-Fi 管理路由器，首次不要走待切换的 WAN。',
             '在“网络 → 接口”确认校园网与 F50 是两条不同的逻辑上联，且不要选择 LAN。',
             '先启用单线路并确认状态，再切换到主备或均衡。',
             'IPv6 双线需事先具备 NAT66 和各自默认路由，插件不会代开。',
-            '选网络 → 接口里已有的上联网口，不要选 LAN。IPv6 单线需要可用的 LAN 委派前缀或已配置 NAT66；IPv6 主备与均衡要求两条上联已有 NAT66 及各自默认路由。插件不会替你打开 NAT66。',
-            '更换账号、认证地址或校园网接口时，请重输或清除密码。密码保存在路由器上，不会回显。请在可信网络或 HTTPS 下管理路由器。校园网 HTTP 认证会明文传输密码。',
+            '这里选择两条上联接口，请使用 WAN 或 USB 上联，不要选择 LAN。',
+            'IPv6 需要上联提供可用地址和默认路由。主备与均衡还需要两条线路各自具备可用的 NAT66 或前缀配置，插件不会代为开启。',
+            '更换账号、认证地址或校园网接口时，请重新输入密码或清除旧密码。密码保存在路由器上，不会回显。校园网 HTTP 认证会明文传输密码，请使用可信网络或 HTTPS 管理路由器。',
             '两条线路都在线时，预计新连接比例为校园网 %s、F50 %s。',
             '权重应为 1 到 100 的整数。',
-            '有未保存的更改。请保存并应用，或撤销编辑后再离开此页面。',
+            '有未保存的更改。请保存并应用，或撤销修改后再离开此页面。',
         )
         for copy in translated:
             self.assertIn(f"t('{copy}')", view)
@@ -106,6 +107,16 @@ if (t('unknown') !== 'unknown') process.exit(3);
         self.assertNotIn("invalid.validationMessage || '请修正此字段。'", view)
         self.assertNotIn("notify('保存并应用请求超时", view)
         self.assertNotIn("notify('未收到路由器确认；", view)
+
+    def test_probe_ip_and_automatic_refresh_contract(self):
+        view = VIEW.read_text()
+        self.assertIn('exit_ip', view)
+        self.assertIn("t('出口地址：')", view)
+        self.assertIn('PROBE_REFRESH_MS = 15 * 60 * 1000', view)
+        self.assertIn('setInterval(() => refreshProbe(false), PROBE_REFRESH_MS)', view)
+        self.assertIn('refreshProbe(false);', view)
+        self.assertIn('clearInterval(probeTimer)', view)
+        self.assertIn("out.value.setAttribute('data-latency'", view)
 
     def test_disabling_dualwan_requires_confirmation(self):
         view = VIEW.read_text()
@@ -168,15 +179,15 @@ if (t('unknown') !== 'unknown') process.exit(3);
         self.assertIn("t(' · 本页状态读取 ')", view)
         self.assertNotIn("t(' · 校园网检测 ')", view)
         self.assertNotIn("t(' · 状态刷新 ')", view)
-        self.assertIn('检测记录时间不等于当前线路健康；读取失败不代表线路断网。', view)
+        self.assertIn('页面显示已安装的策略和最近一次线路检查结果，单个连接的实际出口请查看线路诊断。读取暂时失败时，刷新页面或重新测试线路即可。', view)
         self.assertIn("q.campus_status === '状态无效'", view)
         self.assertIn('校园网已用 %s / %s MiB，F50 已用 %s / %s MiB。校园网：%s，F50：%s。', view)
         self.assertNotIn("statusMeta = el('small', {'aria-hidden':'true'})", view)
-        self.assertIn('IPv4 已安装策略', view)
-        self.assertIn('校园网 IPv4 健康', view)
+        self.assertIn('IPv4 出口策略', view)
+        self.assertIn('校园网 IPv4', view)
         self.assertIn("setAttribute('role', failed ? 'alert'", view)
         self.assertIn("el('details', {class:'cdw-onboarding'}", view)
-        self.assertIn("el('summary', {}, t('首次启用前检查'))", view)
+        self.assertIn("t('首次启用前请检查')", view)
         self.assertIn("c[k] + t('（当前不可选）')", view)
         self.assertIn('LAN/Wi-Fi 管理路由器', view)
         self.assertIn('两条不同的逻辑上联', view)
@@ -191,10 +202,10 @@ if (t('unknown') !== 'unknown') process.exit(3);
         self.assertIn('beforeUnloadAttached', view)
         self.assertIn('syncBeforeUnload();', view)
         self.assertIn('cdw-legend', view)
-        self.assertIn('固定模式不会自动回退', view)
+        self.assertIn('固定模式只使用选中的线路', view)
         self.assertNotIn('innerHTML', view)
         css = VIEW.with_suffix('.css').read_text()
-        self.assertIn('var(--primary-color', css)
+        self.assertIn('--cdw-primary', css)
         self.assertIn('.cdw-dirty', css)
 
 
@@ -404,7 +415,7 @@ class BrowserView(unittest.TestCase):
                 self.assertFalse(page.evaluate("document.querySelector('form').checkValidity()"))
                 page.fill('#cdw-portal_ip','10.5.0.2')
                 self.assertFalse(page.evaluate("document.querySelector('#cdw-password').checkValidity()"))
-                page.get_by_text('撤销编辑').click()
+                page.get_by_text('撤销修改').click()
                 self.assertEqual(page.input_value('#cdw-f50_iface'),'wwan')
                 self.assertEqual(page.input_value('#cdw-portal_ip'),'172.18.3.3')
                 page.select_option('#cdw-mode4','balance');page.select_option('#cdw-mode6','f50')
