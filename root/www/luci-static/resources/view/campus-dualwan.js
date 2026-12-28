@@ -67,6 +67,12 @@ function stateTone(value) {
 	if (/待查询|待更新|未检测|未启用|未托管|未选择|未获取|缺少|未就绪|等待|正在检测|不可用|尚未/.test(text)) return 'pending';
 	return 'ok';
 }
+function probeTone(item) {
+	if (!item || !item.status) return 'unknown';
+	if (item.status === 'online') return 'ok';
+	if (item.status === 'offline') return 'error';
+	return 'pending';
+}
 
 return view.extend({
 	load() {
@@ -116,7 +122,7 @@ return view.extend({
 			states[k] = el('strong', {class:'cdw-policy-value'}, t('待更新'));
 			const meta = el('small', {class:'cdw-card-meta'}, t('等待读取'));
 			strategyCards[k] = el('div', {class:'cdw-policy-card', 'data-state':'unknown'},
-				el('span', {class:'cdw-eyebrow'}, t(label)), states[k], meta);
+				el('span', {class:'cdw-card-label'}, t(label)), states[k], meta);
 			strategyCards[k].meta = meta; strategyGrid.appendChild(strategyCards[k]); statusCards[k] = strategyCards[k];
 		}
 		states.auth = el('span',{class:'cdw-badge','data-state':'unknown'},t('待更新')); statusCards.auth = states.auth;
@@ -198,16 +204,18 @@ return view.extend({
 		function showProbe(p) {
 			if (!p || p.ok === false) {
 				probeMeta.textContent = p && p.error ? t('线路测试失败：') + p.error : t('线路测试失败，请稍后再试。');
-				Object.values(probeCards).forEach(({card,value,ip,status}) => { value.textContent=t('暂无数据'); ip.textContent=t('出口地址：暂无数据'); status.textContent=t('暂不可用'); card.setAttribute('data-state','unknown'); });
+				Object.values(probeCards).forEach(({card,value,ip,status}) => { value.textContent=t('暂无数据'); value.removeAttribute('data-latency'); ip.textContent=t('出口地址：暂无数据'); status.textContent=t('暂不可用'); status.setAttribute('data-state','unknown'); card.setAttribute('data-state','unknown'); });
 				return;
 			}
 			for (const [key, role, family] of [['campus_ipv4','campus','ipv4'],['campus_ipv6','campus','ipv6'],['f50_ipv4','f50','ipv4'],['f50_ipv6','f50','ipv6']]) {
 				const item = p[role] && p[role][family], out = probeCards[key];
 				out.ip.textContent = t('出口地址：') + (item && item.exit_ip ? item.exit_ip : t('暂无地址'));
 				out.status.textContent = item && item.status ? t(item.status === 'online' ? '在线' : item.status) : t('待更新');
+				out.status.setAttribute('data-state', probeTone(item));
+				out.value.removeAttribute('data-latency');
 				if (!item || item.status !== 'online' || typeof item.latency_ms !== 'number') {
 					out.value.textContent = item && item.status ? t(item.status) : t('待更新');
-					out.card.setAttribute('data-state', item && item.status === 'offline' ? 'error' : 'pending'); continue;
+					out.card.setAttribute('data-state', probeTone(item) === 'error' ? 'error' : 'pending'); continue;
 				}
 				out.value.textContent = item.latency_ms + ' ms';
 				out.value.setAttribute('data-latency', item.latency_ms < 50 ? 'fast' : item.latency_ms > 150 ? 'slow' : 'normal');
@@ -365,7 +373,7 @@ return view.extend({
 				el('p',{},t('延迟测试只负责展示结果，不会改变主备或均衡规则。主备只为新连接选择可用线路，均衡按权重分配新连接。')))));
 		probeTimer = setInterval(() => refreshProbe(false), PROBE_REFRESH_MS);
 		refreshProbe(false);
-		if (ro) { root.appendChild(el('p',{},t('当前账号只能查看状态。'))); addPoll(); return root; }
+		if (ro) { root.appendChild(el('p',{class:'cdw-readonly-note'},t('当前账号只能查看状态。'))); addPoll(); return root; }
 		const form = el('form', {autocomplete:'off'});
 		['enabled','auto_login'].forEach(k => { controls[k] = input(k,'checkbox',c[k]); });
 		controls.mode4 = sel('mode4',modes,c.mode4);
@@ -385,7 +393,7 @@ return view.extend({
 			field(t('线路 A 权重'), controls.campus_weight), field(t('线路 B 权重'), controls.f50_weight));
 		const toggleRow = (n,title) => el('label',{class:'cdw-toggle', for:n.id},n,
 			el('span',{class:'cdw-switch','aria-hidden':'true'}),el('span',{class:'cdw-toggle-label'},title));
-		const box = el('section', {class:'cdw-box', 'aria-labelledby':'cdw-settings-title'},
+		const box = el('fieldset', {class:'cdw-box', 'aria-labelledby':'cdw-settings-title'},
 			el('div',{class:'cdw-box-head'},
 				el('h2',{class:'cdw-legend',id:'cdw-settings-title'},t('双线路管理设置')),
 				toggleRow(controls.enabled,t('启用双线路管理'))));
@@ -481,6 +489,7 @@ return view.extend({
 		}
 		function sync() {
 			box.disabled = busy || actionInFlight || ro;
+			box.setAttribute('aria-disabled', box.disabled ? 'true' : 'false');
 			root.setAttribute('aria-busy', busy || actionInFlight ? 'true' : 'false');
 			dirtyBanner.hidden = !dirty;
 			dirtyBanner.setAttribute('aria-hidden', dirty ? 'false' : 'true');
