@@ -56,7 +56,7 @@ html, body {overflow-x:clip}
 .cdw .cdw-field select[aria-invalid="true"] {border-color:var(--cdw-error);font-weight:600}
 .cdw .cdw-field input[aria-invalid="true"]:focus-visible,
 .cdw .cdw-field select[aria-invalid="true"]:focus-visible {outline:3px solid var(--cdw-focus);outline-offset:2px}
-.cdw .cdw-error {display:block;margin-top:.25rem;border:1px solid var(--cdw-error);padding:.45rem .55rem;font-weight:600;overflow-wrap:anywhere}
+.cdw .cdw-error {display:block;margin-top:.25rem;border:1px solid var(--cdw-error);border-inline-start:4px solid var(--cdw-error);padding:.45rem .55rem;font-weight:600;overflow-wrap:anywhere}
 
 @media (max-width: 48rem) {
 	.cdw .cdw-status-primary {grid-template-columns:repeat(2,minmax(0,1fr))}

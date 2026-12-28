@@ -1,7 +1,7 @@
 {
   "luci-app-campus-dualwan": {
     "description": "View or manage campus and F50 uplink policies",
-    "read": { "ubus": { "campus-dualwan": [ "status" ] } },
+    "read": { "ubus": { "campus-dualwan": [ "status", "probe" ] } },
     "write": { "ubus": { "campus-dualwan": [ "get", "apply", "login" ] } }
   }
 }
