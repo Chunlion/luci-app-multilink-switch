@@ -9,7 +9,7 @@ const api = (method, params) => rpc.declare({
 const getConfig = api('get'), getStatus = api('status'), getProbe = api('probe'), getDevices = api('devices');
 const applyConfig = api('apply', ['config', 'password_action', 'password', 'revision']), login = api('login');
 const STATUS_TIMEOUT_MS = 8000, PROBE_TIMEOUT_MS = 30000, ACTION_TIMEOUT_MS = 15000, PROBE_REFRESH_MS = 15 * 60 * 1000;
-const VIEW_ASSET_VERSION = '0.1.0-r13';
+const VIEW_ASSET_VERSION = '0.1.0-r14';
 const DEFAULT_LINE_NAMES = {campus:'校园网', f50:'F50'};
 let activeCleanup = null;
 function withTimeout(promise, timeoutMs) {

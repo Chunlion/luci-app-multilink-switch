@@ -132,7 +132,7 @@ function devices() {
 	let out=[], seen={};
 	for (let device in wifi.devices) {
 		if (type(device)!='string' || !match(device,/^[A-Za-z0-9_.-]{1,15}$/)) continue;
-		let assoc=commandJson(sprintf('ubus call iwinfo assoclist %J 2>/dev/null',{device:device}),131072);
+		let assoc=commandJson(sprintf("ubus call iwinfo assoclist '%J' 2>/dev/null",{device:device}),131072);
 		if (!assoc || type(assoc.results)!='array') continue;
 		for (let station in assoc.results) {
 			if (station.authorized===false || type(station.mac)!='string') continue;
