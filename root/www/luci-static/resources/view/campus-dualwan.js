@@ -284,13 +284,14 @@ return view.extend({
 		const pw = input('password','password','',{maxlength:'256',autocomplete:'new-password',
 			placeholder:c.has_password ? t('已保存；留空不修改') : t('未设置')});
 		const forget = input('forget','checkbox',false);
+		const loginHint = el('small', {id:'cdw-login-hint', class:'cdw-note', role:'status', 'aria-live':'polite', hidden:'true'});
 		const loginButton = el('button', {class:'cbi-button cbi-button-action',type:'button'},t('立即检查并认证'));
-		loginButton.setAttribute('aria-describedby', 'cdw-message');
+		loginButton.setAttribute('aria-describedby', 'cdw-message cdw-login-hint');
 		box.appendChild(block(t('校园网认证'), toggleRow(controls.auto_login,t('确认会话过期时，使用保存的账号重新登录')),
 			el('div',{class:'cdw-grid'}, field(t('认证服务器 IPv4'),controls.portal_ip),
 				field(t('检查间隔（秒）'),controls.interval), field(t('校园网账号'),controls.username),field(t('密码'),pw)),
 			toggleRow(forget,t('清除已保存的密码')), el('p',{class:'cdw-note'},
-				t('更换账号、认证地址或校园网接口时，请重输或清除密码。密码保存在路由器上，不会回显。请在可信网络或 HTTPS 下管理路由器。校园网 HTTP 认证会明文传输密码。')),loginButton));
+				t('更换账号、认证地址或校园网接口时，请重输或清除密码。密码保存在路由器上，不会回显。请在可信网络或 HTTPS 下管理路由器。校园网 HTTP 认证会明文传输密码。')),loginHint,loginButton));
 		const undo = el('button',{class:'cbi-button cbi-button-neutral',type:'button'},t('撤销编辑'));
 		const save = el('button',{class:'cbi-button cbi-button-positive',type:'submit'},t('保存并应用'));
 		box.appendChild(el('div',{class:'cdw-footer'}, save, undo));
@@ -379,6 +380,8 @@ return view.extend({
 			}
 			const interfacesReady = !!cfg.campus_iface && !!cfg.f50_iface && cfg.campus_iface !== cfg.f50_iface;
 			loginButton.disabled = actionInFlight || dirty || !enabled || !interfacesReady || (cfg.mode4 === 'f50' && !wants6('campus'));
+			const loginReason = actionInFlight ? t('认证请求进行中…') : dirty ? t('请先保存当前配置。') : !enabled ? t('请先启用双线路管理。') : !cfg.campus_iface || !cfg.f50_iface ? t('请先选择校园网和 F50 两条上联接口。') : !interfacesReady ? t('校园网和 F50 不能使用同一个接口。') : (cfg.mode4 === 'f50' && !wants6('campus')) ? t('选择 F50 出口前，请先配置校园网 IPv6 接口。') : '';
+			if (loginReason) { loginHint.textContent = loginReason; loginHint.removeAttribute('hidden'); } else { loginHint.textContent = ''; loginHint.setAttribute('hidden', 'true'); }
 			undo.disabled = actionInFlight || !dirty;
 			save.disabled = actionInFlight || (!dirty && !enabled);
 			save.textContent = busy ? t('处理中…') : dirty || !enabled ? t('保存并应用') : t('重新应用');
