@@ -67,6 +67,25 @@ if (t('unknown') !== 'unknown') process.exit(3);
 """ % helper.group(0)
         subprocess.run([node, '-e', script], check=True)
 
+    def test_visible_guidance_copy_uses_translation_helper(self):
+        view = VIEW.read_text()
+        translated = (
+            '首次启用前检查',
+            '请保持从 LAN/Wi-Fi 管理路由器，首次不要走待切换的 WAN。',
+            '在“网络 → 接口”确认校园网与 F50 是两条不同的逻辑上联，且不要选择 LAN。',
+            '先启用单线路并确认状态，再切换到主备或均衡。',
+            'IPv6 双线需事先具备 NAT66 和各自默认路由，插件不会代开。',
+            '选网络 → 接口里已有的上联网口，不要选 LAN。IPv6 单线需要可用的 LAN 委派前缀或已配置 NAT66；IPv6 主备与均衡要求两条上联已有 NAT66 及各自默认路由。插件不会替你打开 NAT66。',
+            '更换账号、认证地址或校园网接口时，请重输或清除密码。密码保存在路由器上，不会回显。请在可信网络或 HTTPS 下管理路由器。校园网 HTTP 认证会明文传输密码。',
+            '两条线路都在线时，预计新连接比例为校园网 %s、F50 %s。',
+            '权重应为 1 到 100 的整数。',
+            '有未保存的更改。请保存并应用，或撤销编辑后再离开此页面。',
+        )
+        for copy in translated:
+            self.assertIn(f"t('{copy}')", view)
+        self.assertNotIn("el('summary', {}, '首次启用前检查')", view)
+        self.assertNotIn("ratio.textContent = controls.campus_weight.validity.valid && controls.f50_weight.validity.valid ?\\n\\t\\t\\t\\t'两条线路都在线时", view)
+
     def test_scoped_acl_and_menu(self):
         acl = json.loads((PROJ/'root/usr/share/rpcd/acl.d/luci-app-campus-dualwan.json').read_text())
         rule = acl['luci-app-campus-dualwan']
