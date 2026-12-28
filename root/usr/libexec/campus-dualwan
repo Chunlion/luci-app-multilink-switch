@@ -1189,11 +1189,11 @@ probe_ping6() {
     fi
 }
 probe_exit_ip() {
-    local family=$1 device=$2 endpoint body candidate ip_family
+    local family=$1 device=$2 endpoint body candidate ip_family endpoints
     PROBE_EXIT_IP=''
     command -v curl >/dev/null 2>&1 || return 0
-    if [ "$family" = 4 ]; then ip_family=-4; else ip_family=-6; fi
-    for endpoint in api.ipify.org api6.ipify.org ifconfig.me/ip myip.ipip.net; do
+    if [ "$family" = 4 ]; then ip_family=-4; endpoints='api.ipify.org ifconfig.me/ip myip.ipip.net'; else ip_family=-6; endpoints='api6.ipify.org ifconfig.me/ip myip.ipip.net'; fi
+    for endpoint in $endpoints; do
         body=$(curl -fsS "$ip_family" --interface "$device" --connect-timeout 2 --max-time 4 "https://$endpoint" 2>/dev/null) || continue
         candidate=$(printf '%s' "$body" | sed 's/[[:space:]]//g')
         if [ "$family" = 4 ]; then

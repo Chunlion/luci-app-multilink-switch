@@ -171,7 +171,8 @@ return view.extend({
 			announceStatus(typeof s.detail === 'string' && s.detail || t('状态已更新，单个连接的实际出口请查看线路诊断。'));
 			statusMeta.textContent = [s.checked && t(' · 上次校园网检测 ') + s.checked,s.updated && t(' · 本页状态读取 ') + s.updated]
 				.filter(v => typeof v === 'string' && v).join('');
-			for (const k of ['v4','v6']) strategyCards[k].meta.textContent = s.updated ? t('读取时间 · ') + s.updated : t('等待读取');
+			const strategyMeta = typeof s.detail === 'string' && s.detail || t('已应用 · 仅管理 LAN 转发的新连接');
+			for (const k of ['v4','v6']) strategyCards[k].meta.textContent = strategyMeta + (s.updated ? t(' · 读取时间 · ') + s.updated : '');
 			const q = s.quota;
 			if (!q) quotaSummary.textContent = t('流量限额状态等待读取。');
 			else if (q.campus_status === '状态无效' || q.f50_status === '状态无效')
