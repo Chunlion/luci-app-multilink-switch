@@ -449,10 +449,11 @@ device_policy_block() {
     done
 }
 policy_block() {
-    local fam=$1 m=$2 ca=$3 fb=$4 active_c=${5:-0} active_f=${6:-0} role members='' target campus_metric=1 f50_metric=1
+    local fam=$1 m=$2 ca=$3 fb=$4 active_c=${5:-0} active_f=${6:-0} role members='' target campus_metric=1 f50_metric=1 weight_c=1 weight_f=1
     case "$m" in campus_first) f50_metric=2;; f50_first) campus_metric=2;; esac
-    [ "$active_c" = 1 ] && member_block "$fam" campus "$ca" "$cw" "$campus_metric"
-    [ "$active_f" = 1 ] && member_block "$fam" f50 "$fb" "$fw" "$f50_metric"
+    if [ "$m" = balance ]; then weight_c=$cw; weight_f=$fw; fi
+    [ "$active_c" = 1 ] && member_block "$fam" campus "$ca" "$weight_c" "$campus_metric"
+    [ "$active_f" = 1 ] && member_block "$fam" f50 "$fb" "$weight_f" "$f50_metric"
     if [ "$m" != disabled ]; then
         for role in campus f50; do
             wants "$m" "$role" || continue
