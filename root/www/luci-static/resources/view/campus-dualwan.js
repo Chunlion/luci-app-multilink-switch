@@ -140,7 +140,6 @@ return view.extend({
 					states[k].textContent = t('未知');
 					statusCards[k].setAttribute('data-state', 'unknown');
 				});
-				probeMeta.textContent = t('延迟数据尚未测量。');
 				return;
 			}
 			Object.keys(states).forEach(k => {
@@ -152,7 +151,14 @@ return view.extend({
 			statusMeta.textContent = [s.checked && t(' · 上次校园网检测 ') + s.checked,s.updated && t(' · 本页状态读取 ') + s.updated]
 				.filter(v => typeof v === 'string' && v).join('');
 			const q = s.quota;
-			quotaSummary.textContent = q ? t('今日（路由器本地日期）校园网已用 %s / %s MiB，F50 已用 %s / %s MiB。').replace('%s',q.campus_used_mb || '0').replace('%s',q.campus_limit_mb === '0' ? t('不限额') : q.campus_limit_mb).replace('%s',q.f50_used_mb || '0').replace('%s',q.f50_limit_mb === '0' ? t('不限额') : q.f50_limit_mb) : t('流量限额状态等待读取。');
+			if (!q) quotaSummary.textContent = t('流量限额状态等待读取。');
+			else if (q.campus_status === '状态无效' || q.f50_status === '状态无效')
+				quotaSummary.textContent = t('流量限额状态无效，已暂停自动限额切换。请检查路由器上的限额状态文件。');
+			else quotaSummary.textContent = t('%s（路由器本地日期）校园网已用 %s / %s MiB，F50 已用 %s / %s MiB。校园网：%s，F50：%s。')
+				.replace('%s', q.date || t('今日')).replace('%s', q.campus_used_mb || '0')
+				.replace('%s', q.campus_limit_mb === '0' ? t('不限额') : (q.campus_limit_mb || '0'))
+				.replace('%s', q.f50_used_mb || '0').replace('%s', q.f50_limit_mb === '0' ? t('不限额') : (q.f50_limit_mb || '0'))
+				.replace('%s', q.campus_status || t('未知')).replace('%s', q.f50_status || t('未知'));
 		}
 		function showProbe(p) {
 			if (!p || p.ok === false) {
