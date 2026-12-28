@@ -88,5 +88,42 @@ class ReleaseContract(unittest.TestCase):
         self.assertIn("package filename, size, and SHA-256", self.runbook)
 
 
+    def test_every_job_has_a_bounded_timeout(self):
+        jobs_root = re.split(r"(?m)^jobs:\s*$", self.workflow, maxsplit=1)
+        self.assertEqual(len(jobs_root), 2, "workflow must declare jobs")
+        jobs = re.findall(
+            r"(?ms)^  ([A-Za-z0-9_-]+):\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
+            jobs_root[1],
+        )
+        self.assertGreaterEqual(len(jobs), 1)
+        for name, block in jobs:
+            self.assertRegex(
+                block,
+                r"(?m)^    timeout-minutes:\s+[1-9][0-9]*\s*$",
+                msg=f"job {name} must have timeout-minutes",
+            )
+
+    def test_every_external_action_uses_a_full_commit_sha(self):
+        refs = re.findall(r"(?m)^\s*-\s+uses:\s*([^\s#]+)", self.workflow)
+        self.assertGreaterEqual(len(refs), 1)
+        for ref in refs:
+            self.assertRegex(ref, r"^[^@\s]+@[0-9a-f]{40}$", msg=ref)
+
+    def test_release_manifest_fields_are_packaged_with_checksums(self):
+        for field in ("format", "release_tag", "source_commit", "sdk_versions"):
+            self.assertRegex(
+                self.workflow,
+                rf"(?m)^\s*{field}=",
+                msg=f"RELEASE-MANIFEST missing {field}",
+            )
+        archive = re.search(
+            r"(?ms)GZIP=-n tar .*? -C bundle .*",
+            self.workflow,
+        )
+        self.assertIsNotNone(archive)
+        self.assertIn("RELEASE-MANIFEST", archive.group(0))
+        self.assertIn("SHA256SUMS", archive.group(0))
+
+
 if __name__ == "__main__":
     unittest.main()
