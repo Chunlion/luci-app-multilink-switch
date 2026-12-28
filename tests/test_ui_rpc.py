@@ -84,7 +84,8 @@ if (t('unknown') !== 'unknown') process.exit(3);
         for copy in translated:
             self.assertIn(f"t('{copy}')", view)
         self.assertNotIn("el('summary', {}, '首次启用前检查')", view)
-        self.assertNotIn("ratio.textContent = controls.campus_weight.validity.valid && controls.f50_weight.validity.valid ?\\n\\t\\t\\t\\t'两条线路都在线时", view)
+        self.assertNotIn("'两条线路都在线时，预计新连接比例为校园网 ' + pct", view)
+        self.assertNotIn("'权重应为 1 到 100 的整数。';", view)
 
     def test_scoped_acl_and_menu(self):
         acl = json.loads((PROJ/'root/usr/share/rpcd/acl.d/luci-app-campus-dualwan.json').read_text())
