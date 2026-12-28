@@ -95,14 +95,16 @@ if (t('unknown') !== 'unknown') process.exit(3);
             '校园网与 F50 不能共用同一个接口。',
             '每条启用的 IPv4 和 IPv6 上联都需要独立的逻辑接口。',
             '请修正此字段。',
-            '保存并应用请求超时，结果未知。请刷新状态，确认设置是否已应用后再试。',
-            '未收到路由器确认；请刷新页面，核对已保存的设置后再试。',
+            '保存并应用请求超时，结果未知。请点击“刷新状态”验证，或重试应用。',
+            '未收到路由器确认；请刷新页面核对设置，或重试应用。',
         )
         for copy in translated:
             self.assertIn(f"t('{copy}')", view)
         self.assertNotIn("invalid.validationMessage || '请修正此字段。'", view)
         self.assertNotIn("notify('保存并应用请求超时", view)
         self.assertNotIn("notify('未收到路由器确认；", view)
+        self.assertNotIn("保存并应用请求超时，结果未知。请刷新状态，确认设置是否已应用后再试。", view)
+        self.assertNotIn("未收到路由器确认；请刷新页面，核对已保存的设置后再试。", view)
 
     def test_disabling_dualwan_requires_confirmation(self):
         view = VIEW.read_text()
