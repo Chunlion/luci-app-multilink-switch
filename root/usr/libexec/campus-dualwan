@@ -380,11 +380,15 @@ routing_safe() {
                     continue
                 }
                 if ($i=="offload" || $i=="dead" || $i=="linkdown") continue
-                if (($i=="expires" || $i=="error") && i<NF) {
+                if ($i=="expires" && i<NF && $(i+1)~/^[0-9]+sec$/) {
                     i++
                     continue
                 }
-                if ($i=="nhid" && has_path && i<NF) {
+                if ($i=="error" && i<NF && $(i+1)~/^[0-9]+$/) {
+                    i++
+                    continue
+                }
+                if ($i=="nhid" && has_path && i<NF && $(i+1)~/^[0-9]+$/) {
                     i++
                     continue
                 }
