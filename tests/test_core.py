@@ -505,4 +505,12 @@ class RouteAttributeContracts(unittest.TestCase):
             'proto dhcp scope global src 192.168.0.2 table 2'
         )
 
+    def test_symbolic_local_table_is_not_main_baseline(self):
+        self._assert_route_attribute_variant_refused(
+            'default via 192.168.0.1 dev eth1 metric 999 '
+            'proto dhcp scope global src 192.168.0.2 table 2\n'
+            'default via 192.168.0.1 dev eth1 metric 999 '
+            'proto dhcp scope global src 192.168.0.2 table local'
+        )
+
 if __name__ == '__main__': unittest.main()
