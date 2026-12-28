@@ -37,7 +37,7 @@ int main(int argc,char **argv){
 }
 CC
 B=(bwrap --unshare-user --uid 0 --gid 0 --ro-bind "$r" / --proc /proc --dev /dev --bind "$w/tmp" /tmp --bind "$w/config" /etc/config --ro-bind "$w/sh" /bin/busybox --ro-bind "$p" /tmp/qemu-mipsel /tmp/qemu-mipsel /usr/bin/ucode /usr/libexec/rpcd/campus-dualwan)
-raw='{"config":{"enabled":true,"auto_login":true,"mode4":"balance","mode6":"disabled","campus_iface":"campus","f50_iface":"usbwan","campus_v6":"","f50_v6":"","campus_weight":2,"f50_weight":1,"interval":30,"portal_ip":"172.18.3.3","username":"fixture"},"password_action":"set","password":"fixture-only"}'
+raw='{"config":{"enabled":true,"auto_login":true,"mode4":"balance","mode6":"disabled","campus_iface":"campus","f50_iface":"usbwan","campus_v6":"","f50_v6":"","campus_weight":2,"f50_weight":1,"campus_quota_mb":0,"f50_quota_mb":0,"quota_auto_switch":true,"interval":30,"portal_ip":"172.18.3.3","username":"fixture"},"password_action":"set","password":"fixture-only"}'
 ok=$(printf '%s\n' "$raw" | "${B[@]}" transaction)
 echo "$ok" | python3 -c 'import json,sys; v=json.load(sys.stdin); assert v["ok"], v'
 get=$(printf '{}\n' | "${B[@]}" call get)

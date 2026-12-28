@@ -6,9 +6,9 @@
 const api = (method, params) => rpc.declare({
 	object: 'campus-dualwan', method: method, params: params || [], reject: true
 });
-const getConfig = api('get'), getStatus = api('status');
+const getConfig = api('get'), getStatus = api('status'), getProbe = api('probe');
 const applyConfig = api('apply', ['config', 'password_action', 'password', 'revision']), login = api('login');
-const STATUS_TIMEOUT_MS = 8000, ACTION_TIMEOUT_MS = 15000;
+const STATUS_TIMEOUT_MS = 8000, PROBE_TIMEOUT_MS = 15000, ACTION_TIMEOUT_MS = 15000;
 let activeCleanup = null;
 function withTimeout(promise, timeoutMs) {
 	let timer;
@@ -113,6 +113,15 @@ return view.extend({
 			(k === 'campus' || k === 'f50' ? links : grid).appendChild(statusCards[k]);
 		}
 		const refreshButton = el('button',{class:'cbi-button cbi-button-neutral',type:'button'},t('刷新状态'));
+		const probeButton = el('button',{class:'cbi-button cbi-button-action',type:'button'},t('测量双线路延迟'));
+		const probeMeta = el('p',{class:'cdw-note',role:'status','aria-live':'polite'});
+		const quotaSummary = el('p',{class:'cdw-note cdw-boundary',role:'status','aria-live':'polite'},t('流量限额状态等待读取。'));
+		const probeGrid = el('div',{class:'cdw-grid cdw-latency'}), probeCards = {};
+		for (const [key,label] of [['campus_ipv4','校园网 IPv4'],['campus_ipv6','校园网 IPv6'],['f50_ipv4','F50 IPv4'],['f50_ipv6','F50 IPv6']]) {
+			const value = el('strong',{},t('未测量'));
+			const card = el('div',{class:'cdw-stat','data-state':'unknown'},el('small',{},t(label)),value);
+			probeCards[key] = {card,value}; probeGrid.appendChild(card);
+		}
 		let lastStatusText = '';
 		function announceStatus(message) {
 			if (message !== lastStatusText) {
@@ -131,6 +140,7 @@ return view.extend({
 					states[k].textContent = t('未知');
 					statusCards[k].setAttribute('data-state', 'unknown');
 				});
+				probeMeta.textContent = t('延迟数据尚未测量。');
 				return;
 			}
 			Object.keys(states).forEach(k => {
@@ -141,6 +151,24 @@ return view.extend({
 			announceStatus(typeof s.detail === 'string' && s.detail || t('已读取状态；实际单连接出口请以线路诊断为准。'));
 			statusMeta.textContent = [s.checked && t(' · 上次校园网检测 ') + s.checked,s.updated && t(' · 本页状态读取 ') + s.updated]
 				.filter(v => typeof v === 'string' && v).join('');
+			const q = s.quota;
+			quotaSummary.textContent = q ? t('今日（路由器本地日期）校园网已用 %s / %s MiB，F50 已用 %s / %s MiB。').replace('%s',q.campus_used_mb || '0').replace('%s',q.campus_limit_mb === '0' ? t('不限额') : q.campus_limit_mb).replace('%s',q.f50_used_mb || '0').replace('%s',q.f50_limit_mb === '0' ? t('不限额') : q.f50_limit_mb) : t('流量限额状态等待读取。');
+		}
+		function showProbe(p) {
+			if (!p || p.ok === false) {
+				probeMeta.textContent = p && p.error ? t('延迟测量失败：') + p.error : t('延迟测量失败，请稍后重试。');
+				Object.values(probeCards).forEach(({card,value}) => { value.textContent=t('未知'); card.setAttribute('data-state','unknown'); });
+				return;
+			}
+			for (const [key, role, family] of [['campus_ipv4','campus','ipv4'],['campus_ipv6','campus','ipv6'],['f50_ipv4','f50','ipv4'],['f50_ipv6','f50','ipv6']]) {
+				const item = p[role] && p[role][family], out = probeCards[key];
+				if (!item || item.status !== 'online' || typeof item.latency_ms !== 'number') {
+					out.value.textContent = item && item.status ? t(item.status) : t('未就绪');
+					out.card.setAttribute('data-state', item && item.status === 'offline' ? 'error' : 'pending'); continue;
+				}
+				out.value.textContent = item.latency_ms + ' ms'; out.card.setAttribute('data-state','ok');
+			}
+			probeMeta.textContent = t('已完成线路测量，时间：') + (p.measured_at || t('未知'));
 		}
 		let refreshPending = false, pendingRefresh = null, needsRefresh = false;
 		let disposed = false, pollEntry = null, seenConnected = false;
@@ -263,11 +291,18 @@ return view.extend({
 		window.addEventListener('focus', onFocus);
 		activeCleanup = cleanup;
 		refreshButton.addEventListener('click', () => refresh());
+		probeButton.addEventListener('click', async () => {
+			if (probeButton.disabled || disposed) return;
+			probeButton.disabled = true; probeButton.textContent = t('测量中…'); probeMeta.textContent = t('正在分别绑定两条上联测量，请稍候。');
+			try { showProbe(await withTimeout(getProbe(), PROBE_TIMEOUT_MS)); }
+			catch (error) { showProbe({ok:false,error:isTimeout(error) ? t('延迟测量超时。') : t('未收到延迟测量结果。')}); }
+			finally { if (!disposed) { probeButton.disabled = false; probeButton.textContent = t('测量双线路延迟'); } }
+		});
 		show(data[1]);
 		root.appendChild(block(t('当前线路与状态'),
 			el('p',{class:'cdw-section-intro'},t('IPv4 和 IPv6 卡片显示已安装策略当前选中的出口；线路卡片显示接口、地址、默认路由和外网健康判定。')),
-			grid, links,
-			el('p',{class:'cdw-note cdw-boundary', role:'note'},t('当前页面没有单独的毫秒级延迟字段，线路健康依据现有接口和外网检测结果显示。')),
+			grid, links, el('div',{class:'cdw-footer'},probeButton), probeGrid, probeMeta,
+			el('p',{class:'cdw-note cdw-boundary', role:'note'},t('延迟测量只用于显示，不会擅自改变主备或均衡规则。主备按线路健康切换，均衡按权重分配新连接。')),
 			el('p',{class:'cdw-note', role:'note'},t('策略卡表示已安装的出口规则；健康卡和认证卡表示当前探测状态，两者不等同于单个连接的实际出口。 检测记录时间不等于当前线路健康；读取失败不代表线路断网。')),
 			el('div',{class:'cdw-footer'},refreshButton,statusLine)));
 		if (ro) { root.appendChild(el('p',{},t('当前账号仅可查看状态。'))); addPoll(); return root; }
@@ -283,6 +318,9 @@ return view.extend({
 		};
 		controls.campus_weight = input('campus_weight','number', c.campus_weight || 1, {min:'1',max:'100',step:'1'});
 		controls.f50_weight = input('f50_weight','number', c.f50_weight || 1, {min:'1',max:'100',step:'1'});
+		controls.campus_quota_mb = input('campus_quota_mb','number', c.campus_quota_mb || 0, {min:'0',max:'1048576',step:'1'});
+		controls.f50_quota_mb = input('f50_quota_mb','number', c.f50_quota_mb || 0, {min:'0',max:'1048576',step:'1'});
+		controls.quota_auto_switch = input('quota_auto_switch','checkbox', c.quota_auto_switch !== false);
 		const ratio = el('p',{class:'cdw-note cdw-ratio'});
 		const weights = el('div',{class:'cdw-grid'},
 			field(t('校园网权重'), controls.campus_weight), field(t('F50 权重'), controls.f50_weight));
@@ -294,7 +332,10 @@ return view.extend({
 				field(t('IPv4 出口'),controls.mode4,t('固定模式不会自动回退；优先模式只为新连接切换到备用线路；均衡按权重分配新连接，已有连接不会迁移。')),
 				field(t('IPv6 出口'),controls.mode6,t('禁用表示阻止受管 LAN 使用 IPv6 外网；其余模式与 IPv4 相同。'))),
 			weights, ratio, el('p',{class:'cdw-note'},t('按连接分配，不会叠加单次下载的带宽。切换公网 IP 后，已有连接可能需要重连；选用 F50 会消耗其流量。'))));
-		box.lastChild.appendChild(el('p',{class:'cdw-note cdw-boundary'},t('流量限额：当前版本没有按日计量或达到限额后自动切换的控制项，页面不会显示剩余额度。')));
+		box.appendChild(block(t('每日流量限额'),
+			toggleRow(controls.quota_auto_switch,t('达到限额后自动切换新连接')),
+			el('div',{class:'cdw-grid'},field(t('校园网额度（MiB/日，0 不限）'),controls.campus_quota_mb),field(t('F50 额度（MiB/日，0 不限）'),controls.f50_quota_mb)),
+			el('p',{class:'cdw-note'},t('按路由器本地自然日统计每条上联的收发流量。达到额度后只切换新连接，已有连接继续保持；固定模式也会按限额阻止超额线路，因此需要主备或均衡才能自动换到另一条线路。断电前未写入的极少量流量无法精确恢复。状态文件损坏时会停止自动限额切换并提示状态无效。'),quotaSummary)));
 		box.appendChild(block(t('线路接口'), el('p',{class:'cdw-note'},t('选网络 → 接口里已有的上联网口，不要选 LAN。IPv6 单线需要可用的 LAN 委派前缀或已配置 NAT66；IPv6 主备与均衡要求两条上联已有 NAT66 及各自默认路由。插件不会替你打开 NAT66。')),
 			el('div',{class:'cdw-grid'},field(t('校园网 IPv4 接口'),mkIf('campus_iface',t('选择校园网接口'))),
 				field(t('F50 IPv4 接口'),mkIf('f50_iface',t('选择 USB 上联接口'))),

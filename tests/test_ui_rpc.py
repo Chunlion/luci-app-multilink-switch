@@ -23,10 +23,12 @@ ROOTFS = os.environ.get('OPENWRT_ROOTFS')
 MODES = ['campus','f50','campus_first','f50_first','balance']
 BASE = dict(enabled=True, auto_login=True, mode4='campus_first', mode6='disabled',
             campus_iface='campus', f50_iface='wwan', campus_v6='', f50_v6='',
-            campus_weight=1, f50_weight=1, interval=30, portal_ip='172.18.3.3', username='student')
+            campus_weight=1, f50_weight=1, campus_quota_mb=0, f50_quota_mb=0,
+            quota_auto_switch=True, interval=30, portal_ip='172.18.3.3', username='student')
 BACKEND = """#!/bin/sh
 case "$1" in
-status) [ ! -e /tmp/status-fail ] || exit 7; echo '{"v4":"campus","v6":"blocked","auth":"未检测","detail":"fixture","updated":"now","password":"do-not-return"}';;
+status) [ ! -e /tmp/status-fail ] || exit 7; echo '{"v4":"campus","v6":"blocked","auth":"未检测","detail":"fixture","updated":"now","password":"do-not-return","quota":{"date":"2026-12-28","campus_limit_mb":"0","f50_limit_mb":"0","campus_used_mb":"0.00","f50_used_mb":"0.00","campus_status":"使用中","f50_status":"使用中","auto_switch":"1"}}';;
+probe) echo '{"measured_at":"now","campus":{"ipv4":{"status":"online","device":"eth0","target":"223.5.5.5","latency_ms":3,"measured_at":"now","detail":"measured successfully"},"ipv6":{"status":"unready","device":"","target":"2400:3200::1","latency_ms":null,"measured_at":"now","detail":"no global IPv6 address"}},"f50":{"ipv4":{"status":"online","device":"eth1","target":"223.5.5.5","latency_ms":9,"measured_at":"now","detail":"measured successfully"},"ipv6":{"status":"offline","device":"eth1","target":"2400:3200::1","latency_ms":null,"measured_at":"now","detail":"ping failed"}}}';;
 apply) [ ! -e /tmp/delay ] || sleep 1; [ ! -e /tmp/fail ];;
 login) echo queued >/tmp/queued;;
 *) exit 2;;
@@ -50,7 +52,7 @@ class ViewContract(unittest.TestCase):
             '按权重均衡分配新连接', '双线路管理设置', '出口策略',
             '线路接口', '校园网认证', '立即检查并认证', '撤销编辑',
             '保存并应用', '清除已保存的密码', '校园网权重', 'F50 权重',
-            'IPv4 出口', 'IPv6 出口', '当前账号仅可查看状态。',
+            'IPv4 出口', 'IPv6 出口', '当前账号仅可查看状态。', '测量双线路延迟',
         ):
             self.assertIn(f"t('{copy}')", view)
         node = shutil.which('node')
@@ -113,7 +115,7 @@ if (t('unknown') !== 'unknown') process.exit(3);
     def test_scoped_acl_and_menu(self):
         acl = json.loads((PROJ/'root/usr/share/rpcd/acl.d/luci-app-campus-dualwan.json').read_text())
         rule = acl['luci-app-campus-dualwan']
-        self.assertEqual(rule['read'], {'ubus':{'campus-dualwan':['status']}})
+        self.assertEqual(rule['read'], {'ubus':{'campus-dualwan':['status','probe']}})
         self.assertEqual(rule['write'], {'ubus':{'campus-dualwan':['get','apply','login']}})
         menu = json.loads((PROJ/'root/usr/share/luci/menu.d/luci-app-campus-dualwan.json').read_text())
         self.assertIn('admin/network/campus-dualwan', menu)
@@ -218,7 +220,7 @@ class NativeRpc(unittest.TestCase):
     def apply(self,action='keep',pw='',**kw):
         return self.call('apply',dict(config=dict(BASE,**kw),password_action=action,password=pw))
     def test_auth_roundtrip_redaction(self):
-        self.assertEqual(sorted(self.call('list')), ['apply','get','login','status'])
+        self.assertEqual(sorted(self.call('list')), ['apply','get','login','probe','status'])
         (self.t/'runtime'/'status-fail').touch()
         status = self.call('status')
         self.assertFalse(status['ok'])

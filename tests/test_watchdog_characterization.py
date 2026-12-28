@@ -55,18 +55,19 @@ class WatchdogCharacterization(test_core.Core):
             path.write_text(script)
             path.chmod(0o755)
 
-    def test_monitor_tick_does_not_reconcile_a_mwan_stop(self):
+    def test_monitor_reconciles_a_mwan_stop(self):
         self.cli("apply")
         before = self.stock.read_bytes()
         (self.t / "running").unlink()
 
         self.run_steady_monitor_once()
 
-        # Current steady-state monitor calls tick only. It reports the broken
-        # generation but does not run apply_locked/restart mwan3.
-        self.assertFalse((self.t / "running").exists())
+        # A stopped mwan3 instance is rechecked through the existing guarded
+        # reconcile path, which restores the managed service without touching
+        # the saved stock configuration.
+        self.assertTrue((self.t / "running").exists())
         self.assertEqual(self.stock.read_bytes(), before)
-        self.assertIn("配置、接口或保护规则有变", (self.t / "run/auth").read_text())
+        self.assertNotIn("配置、接口或保护规则有变", (self.t / "run/auth").read_text())
 
     def test_deleted_owned_guard_is_recreated_by_tick(self):
         self.cli("apply")

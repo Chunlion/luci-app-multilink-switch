@@ -6,6 +6,8 @@ export LC_ALL=C
 ETC=/etc
 RUN=/var/run/campus-dualwan
 STATE=/etc/campus-dualwan-state
+QUOTA=/etc/campus-dualwan-quota
+QUOTA_TMP=/etc/.campus-dualwan-quota.new
 MW=/etc/init.d/mwan3
 SELF=/etc/init.d/campus-dualwan
 AUTH=/usr/libexec/campus-dualwan-auth
@@ -104,7 +106,7 @@ run_artifacts_safe() {
         [ -e "$path" ] || [ -L "$path" ] || continue
         entry=${path##*/}
         case "$entry" in
-            controller.lock|probe.lock|detail.tmp|detail|guard.rollback|guard.live.rollback|guard.restore|guard.new|guard.live.new|guard.probe|guard|guard.live|batch|old.guard|before|candidate|transition|active.guard|empty|renew.guard|quarantine.guard.new|quarantine.batch|identity_fault.tmp|identity_fault|quarantine.tmp|quarantine|auth.tmp|auth|auth_time|backoff|retry|login|recheck) ;;
+            controller.lock|probe.lock|detail.tmp|detail|guard.rollback|guard.live.rollback|guard.restore|guard.new|guard.live.new|guard.probe|guard|guard.live|batch|old.guard|before|candidate|transition|active.guard|empty|renew.guard|quarantine.guard.new|quarantine.batch|identity_fault.tmp|identity_fault|quarantine.tmp|quarantine|auth.tmp|auth|auth_time|backoff|retry|login|recheck|quota.tmp) ;;
             *) return 1;;
         esac
         regular_artifact "$path" || return 1
@@ -131,6 +133,14 @@ rpc_guarded() (
 name() { case "$1" in ''|[0-9]*|*[!A-Za-z0-9_]*) return 1;; esac; [ "${#1}" -le 15 ]; }
 devname() { case "$1" in ''|-*|*[!A-Za-z0-9_.-]*) return 1;; esac; [ "${#1}" -le 15 ]; }
 number() { case "$1" in ''|0[0-9]*|*[!0-9]*) return 1;; esac; [ "${#1}" -le 4 ] && [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]; }
+quota_number() { case "$1" in ''|*[!0-9]*) return 1;; esac; [ "${#1}" -le 7 ] && [ "$1" -le 1048576 ]; }
+quota_flag() { case "$1" in 0|1) return 0;; *) return 1;; esac; }
+quota_devices_valid() {
+    local list=$1 d
+    [ -n "$list" ] || return 0
+    list=$(printf '%s' "$list" | tr ',' ' ')
+    for d in $list; do devname "$d" || return 1; done
+}
 mode() { case "$1" in campus|f50|campus_first|f50_first|balance) return 0;; *) return 1;; esac; }
 wants() { case "$1:$2" in disabled:*|campus:f50|f50:campus) return 1;; *) return 0;; esac; }
 note() { printf '%s\n' "$1" | private_write "$RUN/detail.tmp" && safe_replace "$RUN/detail.tmp" "$RUN/detail"; }
@@ -169,7 +179,102 @@ iface_name() {
 options() {
     c4=$(cfg campus_iface); f4=$(cfg f50_iface); c6=$(cfg campus_v6); f6=$(cfg f50_v6)
     m4=$(cfg mode4); m6=$(cfg mode6); cw=$(cfg campus_weight); fw=$(cfg f50_weight)
-    gap=$(cfg interval); enabled=$(cfg enabled)
+    gap=$(cfg interval); enabled=$(cfg enabled); qcm=$(cfg campus_quota_mb); qfm=$(cfg f50_quota_mb)
+    quota_auto=$(cfg quota_auto_switch); [ -n "$qcm" ] || qcm=0; [ -n "$qfm" ] || qfm=0; [ -n "$quota_auto" ] || quota_auto=1
+    quota_load
+}
+quota_field() { sed -n "s/^$1=//p" "$QUOTA" 2>/dev/null | head -n 1; }
+quota_load() {
+    QUOTA_INVALID=0
+    q_date= q_campus_device= q_f50_device= q_campus_base=0 q_f50_base=0
+    q_campus_used=0 q_f50_used=0 q_campus_exhausted=0 q_f50_exhausted=0
+    if [ -e "$QUOTA" ] || [ -L "$QUOTA" ]; then
+        regular_artifact "$QUOTA" || { QUOTA_INVALID=1; return 0; }
+        q_date=$(quota_field date)
+        q_campus_device=$(quota_field campus_device); q_f50_device=$(quota_field f50_device)
+        q_campus_base=$(quota_field campus_base); q_f50_base=$(quota_field f50_base)
+        q_campus_used=$(quota_field campus_used); q_f50_used=$(quota_field f50_used)
+        case "$q_date" in ????-??-??) ;; *) QUOTA_INVALID=1;; esac
+        for value in "$q_campus_base" "$q_f50_base" "$q_campus_used" "$q_f50_used"; do
+            case "$value" in ''|*[!0-9]*) QUOTA_INVALID=1;; esac
+        done
+        quota_devices_valid "$q_campus_device" || QUOTA_INVALID=1
+        quota_devices_valid "$q_f50_device" || QUOTA_INVALID=1
+        q_campus_exhausted=$(quota_field campus_exhausted); q_f50_exhausted=$(quota_field f50_exhausted)
+        quota_flag "$q_campus_exhausted" || QUOTA_INVALID=1
+        quota_flag "$q_f50_exhausted" || QUOTA_INVALID=1
+    fi
+}
+quota_bytes() { awk -v mb="$1" 'BEGIN { printf "%.0f\n", mb * 1048576 }'; }
+quota_mb() { awk -v bytes="${1:-0}" 'BEGIN { printf "%.2f", bytes / 1048576 }'; }
+quota_read_bytes() {
+    local d=$1 rx tx
+    devname "$d" || return 1
+    rx=$(cat "/sys/class/net/$d/statistics/rx_bytes" 2>/dev/null)
+    tx=$(cat "/sys/class/net/$d/statistics/tx_bytes" 2>/dev/null)
+    case "$rx:$tx" in ''|*[!0-9:]*|*:*:* ) return 1;; esac
+    awk -v rx="$rx" -v tx="$tx" 'BEGIN { printf "%.0f\n", rx + tx }'
+}
+quota_update_line() {
+    local role=$1 iface=$2 iface6=$3 d d6 now second olddev base used next
+    d=$(device "$iface") || return 0
+    now=$(quota_read_bytes "$d") || return 0
+    d6=$(device "$iface6" 2>/dev/null)
+    if [ -n "$d6" ] && [ "$d6" != "$d" ]; then
+        second=$(quota_read_bytes "$d6") || second=0
+        now=$(awk -v first="$now" -v second="$second" 'BEGIN { printf "%.0f\n", first + second }')
+        d="$d,$d6"
+    fi
+    if [ "$role" = campus ]; then olddev=$q_campus_device; base=$q_campus_base; used=$q_campus_used
+    else olddev=$q_f50_device; base=$q_f50_base; used=$q_f50_used; fi
+    case "$base" in ''|*[!0-9]*) base=$now; next=$used;;
+        *) if [ "$olddev" != "$d" ]; then base=$now; next=$used
+           else next=$(awk -v used="$used" -v now="$now" -v base="$base" 'BEGIN { d=now-base; if (d<0) d=now; printf "%.0f\n", used+d }'); fi;;
+    esac
+    if [ "$role" = campus ]; then q_campus_device=$d; q_campus_base=$now; q_campus_used=$next
+    else q_f50_device=$d; q_f50_base=$now; q_f50_used=$next; fi
+}
+quota_save() {
+    if [ -e "$QUOTA_TMP" ] || [ -L "$QUOTA_TMP" ]; then
+        regular_artifact "$QUOTA_TMP" || return 1
+        safe_remove "$QUOTA_TMP" || return 1
+    fi
+    private_write "$QUOTA_TMP" <<EOF
+date=$q_date
+campus_device=$q_campus_device
+f50_device=$q_f50_device
+campus_base=$q_campus_base
+f50_base=$q_f50_base
+campus_used=$q_campus_used
+f50_used=$q_f50_used
+campus_exhausted=$q_campus_exhausted
+f50_exhausted=$q_f50_exhausted
+EOF
+    chmod 600 "$QUOTA_TMP" || return 1
+    if [ -e "$QUOTA" ] || [ -L "$QUOTA" ]; then regular_artifact "$QUOTA" || return 1; fi
+    mv -f "$QUOTA_TMP" "$QUOTA" && sync && regular_artifact "$QUOTA"
+}
+quota_prepare() {
+    local today old_campus old_f50 limit
+    quota_load
+    [ "$QUOTA_INVALID" = 0 ] || return 1
+    today=$(date '+%Y-%m-%d')
+    [ "$q_date" = "$today" ] || { q_date=$today; q_campus_base=0; q_f50_base=0; q_campus_used=0; q_f50_used=0; q_campus_device=; q_f50_device=; }
+    old_campus=$q_campus_exhausted; old_f50=$q_f50_exhausted
+    quota_update_line campus "$c4" "$c6"; quota_update_line f50 "$f4" "$f6"
+    q_campus_exhausted=0; q_f50_exhausted=0
+    limit=$(quota_bytes "${qcm:-0}"); [ "$limit" -gt 0 ] 2>/dev/null && [ "$q_campus_used" -ge "$limit" ] 2>/dev/null && q_campus_exhausted=1
+    limit=$(quota_bytes "${qfm:-0}"); [ "$limit" -gt 0 ] 2>/dev/null && [ "$q_f50_used" -ge "$limit" ] 2>/dev/null && q_f50_exhausted=1
+    [ "$quota_auto" = 1 ] || { q_campus_exhausted=0; q_f50_exhausted=0; }
+    QUOTA_CHANGED=0
+    [ "$old_campus" = "$q_campus_exhausted" ] && [ "$old_f50" = "$q_f50_exhausted" ] || QUOTA_CHANGED=1
+    quota_save
+}
+quota_member_allowed() {
+    [ "$quota_auto" = 1 ] || return 0
+    [ "$1" = campus ] && [ "$q_campus_exhausted" = 1 ] && return 1
+    [ "$1" = f50 ] && [ "$q_f50_exhausted" = 1 ] && return 1
+    return 0
 }
 # Accept a configured WAN device while unplugged, but do not infer one from its name.
 device() {
@@ -268,7 +373,7 @@ separate_subnets() {
 validate() {
     local kind v cm fm iface
     committed network && committed firewall || { bad '网络或防火墙存在未提交的更改，请先处理'; return 1; }
-    [ "$enabled" = 1 ] && mode "$m4" && { [ "$m6" = disabled ] || mode "$m6"; } && number "$cw" 1 100 && number "$fw" 1 100 && number "$gap" 30 3600 || { bad '配置值无效'; return 1; }
+    [ "$enabled" = 1 ] && mode "$m4" && { [ "$m6" = disabled ] || mode "$m6"; } && number "$cw" 1 100 && number "$fw" 1 100 && number "$gap" 30 3600 && quota_number "${qcm:-0}" && quota_number "${qfm:-0}" && quota_flag "${quota_auto:-0}" || { bad '配置值无效'; return 1; }
     for v in ip nft iptables ip6tables flock jsonfilter mwan3; do command -v "$v" >/dev/null || { bad "缺少组件：$v"; return 1; }; done
     [ -x "$MW" ] && [ -r "$HOOK" ] || { bad '请先安装匹配固件的 mwan3 2.x'; return 1; }
     nft list table inet fw4 >/dev/null 2>&1 || { bad '本插件需要正在运行的 firewall4'; return 1; }
@@ -308,6 +413,7 @@ policy_block() {
     if [ "$m" != disabled ]; then
         for role in campus f50; do
             wants "$m" "$role" || continue
+            quota_member_allowed "$role" || continue
             if [ "$role" = campus ]; then iface=$ca; weight=$cw; else iface=$fb; weight=$fw; fi
             [ "$m" = balance ] || weight=1
             metric=1; case "$m:$role" in campus_first:f50|f50_first:campus) metric=2;; esac
@@ -641,8 +747,28 @@ valid_backup() {
 # only while its complete restore proof is valid. STATE.new is an unfinished
 # transaction, never an active generation.
 recovery_ready() {
-    [ ! -e "$STATE.new" ] && [ ! -L "$STATE.new" ] || return 1
+    if [ -e "$STATE.new" ] || [ -L "$STATE.new" ]; then recover_state_new || return 1; fi
     valid_backup
+}
+recover_state_new() {
+    local path entry
+    [ -d "$STATE.new" ] && [ ! -L "$STATE.new" ] || return 1
+    [ ! -e "$STATE" ] && [ ! -L "$STATE" ] || return 1
+    set +f
+    for path in "$STATE.new"/* "$STATE.new"/.[!.]* "$STATE.new"/..?*; do
+        [ -e "$path" ] || [ -L "$path" ] || continue
+        entry=${path##*/}
+        case "$entry" in original|was_running|installed.sha) ;;
+            *) return 1;;
+        esac
+        regular_artifact "$path" || return 1
+    done
+    regular_artifact "$STATE.new/original" && regular_artifact "$STATE.new/was_running" &&
+        regular_artifact "$STATE.new/installed.sha" || return 1
+    [ "$(sha "$STATE.new/original")" = "$STOCK" ] || return 1
+    case "$(cat "$STATE.new/was_running" 2>/dev/null)" in 0|1) ;; *) return 1;; esac
+    [ "$(cat "$STATE.new/installed.sha" 2>/dev/null)" = "$STOCK" ] || return 1
+    mv "$STATE.new" "$STATE" && sync
 }
 # If power failed just after the config rename, preserve its ownership
 # before recycling next.sha for another transaction.
@@ -688,11 +814,11 @@ apply_locked() {
     committed campus_dualwan || { bad '插件配置有未提交的更改'; return 1; }
     options
     if [ -e "$STATE.new" ] || [ -L "$STATE.new" ]; then
-        bad '发现未完成的状态事务，未应用'
-        return 1
+        recover_state_new || { bad '发现未完成的状态事务，未应用'; return 1; }
     fi
     [ "$enabled" = 1 ] || { [ "$enabled" = 0 ] && restore_locked; return $?; }
     validate || return 1
+    quota_prepare || { bad '无法保存流量限额状态'; return 1; }
     for cmd in iptables ip6tables; do "$cmd" -V 2>/dev/null | grep -q 'nf_tables' || { bad '需要与 firewall4 匹配的 iptables-nft / ip6tables-nft'; return 1; }; done
     committed mwan3 || { bad 'mwan3 有未提交修改，不覆盖'; return 1; }
     if [ -e "$STATE" ] || [ -L "$STATE" ]; then
@@ -767,8 +893,7 @@ clean_state() (
 restore_locked() {
     local prev=0
     if [ -e "$STATE.new" ] || [ -L "$STATE.new" ]; then
-        bad '发现未完成的状态事务，未还原'
-        return 1
+        recover_state_new || { bad '发现未完成的状态事务，未还原'; return 1; }
     fi
     if [ ! -e "$STATE" ] && [ ! -L "$STATE" ]; then
         return 0
@@ -978,11 +1103,22 @@ tick_inner() {
         return 0
     fi
     generation=$(sha "$ETC/config/campus_dualwan")
-    if ! uses_campus; then safe_remove "$RUN/login"; return 0; fi
-    [ ! -f "$RUN/login" ] || { manual=1; safe_remove "$RUN/login"; }
     # Network probes do not block a save. Only publish results for this
     # exact generation, including when a slow probe overlaps a mode change.
     flock -u 8 || return 1
+    if ! quota_prepare; then
+        note '流量限额状态无法保存，暂不执行限额切换'
+        return 0
+    fi
+    if [ "$QUOTA_CHANGED" = 1 ]; then
+        if [ "$quota_auto" = 1 ]; then
+            note '流量限额已变化，正在切换新连接出口'
+            "$0" apply >/dev/null 2>&1 || note '流量限额切换失败，保留当前出口并等待下次检查'
+        fi
+        return 0
+    fi
+    if ! uses_campus; then safe_remove "$RUN/login"; return 0; fi
+    [ ! -f "$RUN/login" ] || { manual=1; safe_remove "$RUN/login"; }
     if "$AUTH" check "$c4" >/dev/null 2>&1; then rc=0; else rc=$?; fi
     if [ "$rc" = 10 ] && { [ "$manual" = 1 ] || [ "$(cfg auto_login)" = 1 ]; }; then
         now=$(cut -d. -f1 /proc/uptime)
@@ -1045,6 +1181,83 @@ link_status() {
     fi
     echo '已获取地址和默认路由'
 }
+probe_ping6() {
+    if command -v ping6 >/dev/null 2>&1; then
+        ping6 "$@"
+    else
+        ping -6 "$@"
+    fi
+}
+probe_result() {
+    local status=$1 device=$2 target=$3 detail=$4 latency=$5
+    json_add_string status "$status"
+    json_add_string device "$device"
+    json_add_string target "$target"
+    if [ -n "$latency" ]; then json_add_int latency_ms "$latency"; else json_add_null latency_ms; fi
+    json_add_string measured_at "$PROBE_TIME"
+    json_add_string detail "$detail"
+}
+probe_one() {
+    local family=$1 iface=$2 target=$3 st d address routes output latency rc
+    PROBE_STATUS=unconfigured PROBE_DEVICE= PROBE_DETAIL='interface not configured' PROBE_LATENCY=''
+    [ -n "$iface" ] || return 0
+    iface_name "$iface" || { PROBE_STATUS=unconfigured; return 0; }
+    st=$(nstat "$iface") || { PROBE_STATUS=unready; PROBE_DETAIL='interface status unavailable'; return 0; }
+    d=$(printf '%s' "$st" | jf '@.l3_device')
+    PROBE_DEVICE=$d
+    if [ "$(printf '%s' "$st" | jf '@.up')" != true ] || ! devname "$d"; then
+        PROBE_STATUS=unready; PROBE_DETAIL='interface is down or has no live l3_device'; return 0
+    fi
+    if [ "$family" = 4 ]; then
+        address=$(printf '%s' "$st" | jf '@["ipv4-address"][0].address')
+        routes=$(ip -4 route show table main default dev "$d" 2>/dev/null)
+    else
+        address=$(printf '%s' "$st" | jf '@["ipv6-address"][*].address' | grep -E '^[23][[:xdigit:]]{3}:')
+        routes=$(ip -6 route show table main default dev "$d" 2>/dev/null)
+    fi
+    [ -n "$address" ] || { PROBE_STATUS=unready; PROBE_DETAIL="no global IPv$family address"; return 0; }
+    printf '%s\n' "$routes" | grep -q '^default ' || { PROBE_STATUS=unready; PROBE_DETAIL="no IPv$family default route on l3_device"; return 0; }
+    if [ "$family" = 4 ]; then
+        command -v ping >/dev/null 2>&1 || { PROBE_STATUS=unsupported; PROBE_DETAIL='ping is unavailable'; return 0; }
+        output=$(ping -I "$d" -c 1 -W 2 "$target" 2>&1); rc=$?
+    else
+        if ! command -v ping6 >/dev/null 2>&1 && ! command -v ping >/dev/null 2>&1; then
+            PROBE_STATUS=unsupported; PROBE_DETAIL='ping6 is unavailable'; return 0
+        fi
+        output=$(probe_ping6 -I "$d" -c 1 -W 2 "$target" 2>&1); rc=$?
+    fi
+    latency=$(printf '%s\n' "$output" | awk '
+        /min\/avg\/max/ {
+            line=$0; sub(/^.*= */, "", line); split(line, a, "/")
+            if (a[2] ~ /^[0-9]+([.][0-9]+)?$/) { printf "%.0f\n", a[2]; found=1; exit }
+        }
+        END { if (!found) exit 1 }
+    ' 2>/dev/null)
+    if [ "$rc" -ne 0 ]; then
+        PROBE_STATUS=offline; PROBE_DETAIL="ping failed on l3_device (exit $rc)"; return 0
+    fi
+    [ -n "$latency" ] || { PROBE_STATUS=error; PROBE_DETAIL='ping returned no measurable latency'; return 0; }
+    PROBE_STATUS=online; PROBE_LATENCY=$latency; PROBE_DETAIL='measured successfully'
+}
+probe_line() {
+    local role=$1 iface4=$2 iface6=$3
+    json_add_object "$role"
+    probe_one 4 "$iface4" 223.5.5.5
+    json_add_object ipv4; probe_result "$PROBE_STATUS" "$PROBE_DEVICE" 223.5.5.5 "$PROBE_DETAIL" "$PROBE_LATENCY"; json_close_object
+    probe_one 6 "$iface6" 2400:3200::1
+    json_add_object ipv6; probe_result "$PROBE_STATUS" "$PROBE_DEVICE" 2400:3200::1 "$PROBE_DETAIL" "$PROBE_LATENCY"; json_close_object
+    json_close_object
+}
+probe_json() {
+    options
+    PROBE_TIME=$(date '+%Y-%m-%d %H:%M:%S')
+    . /usr/share/libubox/jshn.sh
+    json_init
+    json_add_string measured_at "$PROBE_TIME"
+    probe_line campus "$c4" "$c6"
+    probe_line f50 "$f4" "$f6"
+    json_dump
+}
 status_json() {
     run_artifacts_safe || return 1
     options
@@ -1096,7 +1309,16 @@ status_json() {
     . /usr/share/libubox/jshn.sh
     json_init; json_add_string v4 "$v4"; json_add_string v6 "$v6"; json_add_string auth "${a:-未检测}"
     json_add_string campus "$campus"; json_add_string f50 "$f50"; json_add_string checked "$checked"
-    json_add_string detail "${detail:-未更改线路}"; json_add_string updated "$updated"; json_dump
+    json_add_string detail "${detail:-未更改线路}"; json_add_string updated "$updated"
+    json_add_object quota
+    json_add_string date "${q_date:-}"
+    json_add_string campus_limit_mb "${qcm:-0}"; json_add_string f50_limit_mb "${qfm:-0}"
+    json_add_string campus_used_mb "$(quota_mb "$q_campus_used")"; json_add_string f50_used_mb "$(quota_mb "$q_f50_used")"
+    if [ "$QUOTA_INVALID" = 1 ]; then q_campus_status='状态无效'; q_f50_status='状态无效'
+    else q_campus_status="$([ "$q_campus_exhausted" = 1 ] && echo 已达限额 || echo 使用中)"; q_f50_status="$([ "$q_f50_exhausted" = 1 ] && echo 已达限额 || echo 使用中)"; fi
+    json_add_string campus_status "$q_campus_status"; json_add_string f50_status "$q_f50_status"
+    json_add_string auto_switch "$([ "$quota_auto" = 1 ] && echo 1 || echo 0)"
+    json_close_object; json_dump
 }
 reconcile_inner() {
     flock -s -n 8 && apply_locked boot
@@ -1119,6 +1341,10 @@ run_service() {
                     locked apply_locked runtime || return 1
                     return 0
                 fi
+                if [ "$ok" = 1 ] && ! "$MW" running >/dev/null 2>&1; then
+                    ok=0
+                    next=0
+                fi
                 if [ "$ok" = 0 ] && locked reconcile; then ok=1; fi
                 if [ "$ok" = 1 ]; then
                     gap=$(cfg interval); number "$gap" 30 3600 || gap=30
@@ -1131,6 +1357,7 @@ run_service() {
     done
 }
 case "${1-}" in
+    probe) prep && probe_json;;
     status) prep && status_json;;
     apply) prep && locked apply_locked apply || exit 1
         safe_remove_all "$RUN/login" "$RUN/auth" "$RUN/auth_time"
@@ -1147,5 +1374,5 @@ case "${1-}" in
     tick) prep && tick;;
     run) prep && run_service;;
     stop) prep && locked restore_locked;;
-    *) echo 'usage: campus-dualwan apply|status|login|stop' >&2; exit 2;;
+    *) echo 'usage: campus-dualwan apply|status|probe|login|stop' >&2; exit 2;;
 esac
