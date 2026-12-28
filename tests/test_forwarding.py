@@ -131,6 +131,10 @@ esac
         c.cli('apply')
         c.cli('apply')
         check(False, True, True, True, False)
+        for mode in ('f50', 'campus', 'f50'):
+            c.change(mode4=mode, mode6='f50')
+            c.cli('apply')
+            check(mode == 'campus', True, mode == 'f50', False, True)
         c.change(enabled='0')
         c.cli('apply')
         check(True, True, True, True, True)

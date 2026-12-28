@@ -353,7 +353,7 @@ class NativeRpc(unittest.TestCase):
         self.assertIn("t('请先启用双线路管理。')", view)
         self.assertIn("t('请先选择校园网和 F50 两条上联接口。')", view)
         self.assertIn("t('校园网和 F50 不能使用同一个接口。')", view)
-        self.assertIn("t('选择 F50 出口前，请先配置校园网 IPv6 接口。')", view)
+        self.assertIn("t('当前只使用 F50。选择包含校园网的出口策略并保存后，才能手动认证。')", view)
 
 @unittest.skipUnless(os.environ.get('CDW_BROWSER_TESTS')=='1','set CDW_BROWSER_TESTS=1 with playwright + chromium')
 class BrowserView(unittest.TestCase):

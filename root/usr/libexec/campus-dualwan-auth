@@ -109,6 +109,12 @@ fetch_form() {
         --dump-header "$tmp/fh" "http://$portal$page") || return 1
 }
 fetch_form || exit 11
+if [ "$code:$page" = 200:/ ] &&
+   grep -Fq '<!--Dr.COMWebLoginID_0.htm-->' "$tmp/form" &&
+   grep -Fq '<a href="0.htm">' "$tmp/form"; then
+    page=/0.htm
+    fetch_form || exit 11
+fi
 # Permit one same-origin, known login-page GET redirect, never following curl -L.
 case "$code" in
     301|302|303|307|308)
@@ -155,7 +161,9 @@ BEGIN {RS="<";good=0}
         if(a=="" && (page=="/0.htm" || page=="/a30.htm"))a=page
         if(a=="http://"ip"/0.htm" || a=="http://"ip"/a30.htm")sub("^http://[^/]+","",a)
         if(a=="0.htm" || a=="a30.htm")a="/"a
-        f=(tolower(attr(tag,"method"))=="post" && (a=="/0.htm" || a=="/a30.htm"));next
+        f=(tolower(attr(tag,"method"))=="post" && (a=="/0.htm" || a=="/a30.htm"))
+        drcom=(a=="/0.htm" && attr(tag,"name")=="form1" && tolower(attr(tag,"onsubmit"))=="return ee()")
+        next
     }
     if(f && lo ~ /^input([[:space:]]|$)/){
         n=attr(tag,"name"); t=tolower(attr(tag,"type"))
@@ -163,11 +171,23 @@ BEGIN {RS="<";good=0}
         if(n=="upass"){if(t=="password")pw++;else invalid=1}
         if(n=="0MKKey")key++
     }
-    if(lo ~ /^\/form[[:space:]]*$/){if(f && !invalid && u==1 && pw==1 && key==1){good++;dest=a};f=0}
+    if(lo ~ /^\/form[[:space:]]*$/){if(f && !invalid && u==1 && pw==1 && key==1){good++;dest=drcom?"drcom":a};f=0}
 }
 END{if(good==1)print dest}
 ' "$tmp/form")
-case "$action" in /0.htm|/a30.htm) ;; *) exit 11;; esac
+case "$action" in
+    drcom)
+        [ "$page" = /0.htm ] && grep -Fq 'src="a41.js"' "$tmp/form" &&
+            grep -Fq 'name="f0" method="post" action=""' "$tmp/form" &&
+            grep -Fq 'name="0MKKey" value="123456"' "$tmp/form" || exit 11
+        code=$(req -b "$tmp/jar" --output "$tmp/client" "http://$portal/a41.js") || exit 11
+        [ "$code" = 200 ] || exit 11
+        challenge=$(sed -n "s/^ps=1;pid='\\([0-9]\\)';calg='\\([0-9]\\{8\\}\\)';[[:space:]]*$/\\1\\2/p" "$tmp/client")
+        [ "${#challenge}" = 9 ] || exit 11
+        action=/0.htm;;
+    /0.htm|/a30.htm) challenge='';;
+    *) exit 11;;
+esac
 [ "$mode" = login ] || exit 10
 # Credentials are never put in curl arguments, exported variables, logs, or temp files.
 # Require the root-only UCI file even for an administrative manual invocation.
@@ -200,9 +220,20 @@ pct() {
 }
 body() {
     printf 'DDDDD='; printf '%s' "$user" | pct
-    printf '&upass='; printf '%s' "$pass" | pct
-    printf '&0MKKey=%s' "$key"
+    if [ -n "$challenge" ]; then
+        printf '&upass=%s&R1=0&R2=1&para=00&0MKKey=123456&v6ip=' "$response"
+    else
+        printf '&upass='; printf '%s' "$pass" | pct
+        printf '&0MKKey=%s' "$key"
+    fi
 }
+if [ -n "$challenge" ]; then
+    case "$user$pass" in *[![:print:]]*) exit 13;; esac
+    pid=${challenge%"${challenge#?}"}
+    calg=${challenge#?}
+    digest=$(printf '%s%s%s' "$pid" "$pass" "$calg" | md5sum) || exit 13
+    response=${digest%% *}$calg$pid
+fi
 # Shell builtin printf -> stdin; never hand secrets to an external process as argv.
 post_code=$(body | req -b "$tmp/jar" --output /dev/null \
     -H 'Content-Type: application/x-www-form-urlencoded' --data-binary @- "http://$portal$action") || exit 14
