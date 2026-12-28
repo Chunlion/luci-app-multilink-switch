@@ -53,6 +53,7 @@ ip)
  *'rule list') if [ -f "$T/running" ]; then
  case "$1" in -N) echo '2061: from all fwmark 0x3d00/0x3f00 6'; echo '2062: from all fwmark 0x3e00/0x3f00 7';; *) echo '2062: from all fwmark 0x3e00/0x3f00 unreachable';; esac; fi
  readv foreign_rules; exit 0;;
+ *'-4 route show table all') readv foreign_tables4; exit 0;;
  *'route show table all') readv foreign_tables; exit 0;;
  '-4 route show table main default dev eth1') [ ! -f "$T/no-route" ] || exit 0; echo 'default via 192.168.0.1 dev eth1 metric 20';;
  '-4 route get 192.168.0.1 oif eth1') echo '192.168.0.1 dev eth1 src 192.168.0.2';;
@@ -103,7 +104,7 @@ class Core(unittest.TestCase):
         for key,value in dict(ETC='etc',RUN='run',STATE='state',MW='bin/mwaninit',SELF='bin/owninit',AUTH='bin/auth',HOOK='hook',MWRUN='mwrun',RPCLOCK='rpclock',RPCGUARD='rpcguard').items():
             import re
             code=re.sub(r'^'+key+r'=.*$',key+'='+shlex.quote(str(self.t/value)),code,flags=re.M)
-        helper=self.t/'jshn'; helper.write_text('json_init() { : >"$T/json"; }; json_add_string() { printf "%s=%s\\n" "$1" "$2" >>"$T/json"; }; json_dump() { cat "$T/json"; }')
+        helper=self.t/'jshn'; helper.write_text('json_init() { : >"$T/json"; }; json_add_string() { printf "%s=%s\n" "$1" "$2" >>"$T/json"; }; json_dump() { cat "$T/json"; }')
         code=code.replace('/usr/share/libubox/jshn.sh', str(helper))
         self.scr=self.t/'cdw'; self.scr.write_text(code); self.scr.chmod(0o755)
         (self.t/'hook').write_text('echo "$ACTION $INTERFACE" >> "$T/hooks"')
@@ -417,5 +418,99 @@ class Core(unittest.TestCase):
         self.change(mode6='campus', f50_v6='c6')
         self.cli('apply')
         self.assertEqual(self.stock.read_text().count("config interface 'c6'"), 1)
+
+class RouteAttributeContracts(unittest.TestCase):
+    """Focused route-attribute contracts without inheriting Core's test matrix."""
+
+    def setUp(self):
+        self.fixture = Core()
+        self.fixture.setUp()
+        self.addCleanup(self.fixture.doCleanups)
+
+    def _tree_bytes(self, path):
+        if not path.exists():
+            return None
+        return {
+            str(item.relative_to(path)): item.read_bytes()
+            for item in sorted(path.rglob('*'))
+            if item.is_file()
+        }
+
+    def _assert_route_attribute_variant_refused(self, table_route):
+        """A managed table clone with altered route attributes must stay fail-closed."""
+        core = self.fixture
+        # Establish the owned mwan3 generation so table 2 is an interface table,
+        # not an unrelated-table preflight failure. Each caller then installs one
+        # independent main/table-2 route pair with the same dst/dev/via.
+        core.cli('apply')
+        main_route = (
+            'default via 192.168.0.1 dev eth1 metric 20 '
+            'proto dhcp scope global src 192.168.0.2\n'
+        )
+        foreign = core.t / 'foreign_tables4'
+        foreign.write_text(main_route + table_route + '\n')
+        before = (
+            core.stock.read_bytes(),
+            (core.t / 'nft').read_bytes(),
+            self._tree_bytes(core.t / 'state'),
+            foreign.read_bytes(),
+        )
+
+        for command in ('boot', 'apply'):
+            core.cli(command, False)
+
+        after = (
+            core.stock.read_bytes(),
+            (core.t / 'nft').read_bytes(),
+            self._tree_bytes(core.t / 'state'),
+            foreign.read_bytes(),
+        )
+        self.assertEqual(after, before)
+
+    def test_route_metric_variant_in_managed_table_refused(self):
+        self._assert_route_attribute_variant_refused(
+            'default via 192.168.0.1 dev eth1 metric 999 '
+            'proto dhcp scope global src 192.168.0.2 table 2'
+        )
+
+    def test_route_proto_variant_in_managed_table_refused(self):
+        self._assert_route_attribute_variant_refused(
+            'default via 192.168.0.1 dev eth1 metric 20 '
+            'proto static scope global src 192.168.0.2 table 2'
+        )
+
+    def test_route_scope_variant_in_managed_table_refused(self):
+        self._assert_route_attribute_variant_refused(
+            'default via 192.168.0.1 dev eth1 metric 20 '
+            'proto dhcp scope link src 192.168.0.2 table 2'
+        )
+
+    def test_route_onlink_variant_in_managed_table_refused(self):
+        self._assert_route_attribute_variant_refused(
+            'default via 192.168.0.1 dev eth1 metric 20 '
+            'proto dhcp scope global onlink src 192.168.0.2 table 2'
+        )
+
+    def test_route_src_variant_in_managed_table_refused(self):
+        self._assert_route_attribute_variant_refused(
+            'default via 192.168.0.1 dev eth1 metric 20 '
+            'proto dhcp scope global src 192.168.0.99 table 2'
+        )
+
+    def test_duplicate_route_in_managed_table_refused(self):
+        self._assert_route_attribute_variant_refused(
+            'default via 192.168.0.1 dev eth1 metric 20 '
+            'proto dhcp scope global src 192.168.0.2 table 2\n'
+            'default via 192.168.0.1 dev eth1 metric 20 '
+            'proto dhcp scope global src 192.168.0.2 table 2'
+        )
+
+    def test_symbolic_local_table_is_not_main_baseline(self):
+        self._assert_route_attribute_variant_refused(
+            'default via 192.168.0.1 dev eth1 metric 999 '
+            'proto dhcp scope global src 192.168.0.2 table 2\n'
+            'default via 192.168.0.1 dev eth1 metric 999 '
+            'proto dhcp scope global src 192.168.0.2 table local'
+        )
 
 if __name__ == '__main__': unittest.main()
