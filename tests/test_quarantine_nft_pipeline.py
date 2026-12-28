@@ -34,10 +34,11 @@ case "$*" in
   'list table inet campus_dualwan'|'list chain inet campus_dualwan cdw_forward')
     [ -s "$T/nft" ] ;;
   '-f '*)
-    if grep -q 'cdw_quarantine' "$2"; then
-      cp "$2" "$T/nft"
-      touch "$T/quarantine_apply"
-    elif grep -q '^table inet campus_dualwan' "$2"; then
+    # This replacement is installed only after the initial apply, so the first
+    # nft transaction is the quarantine transaction. Mark that transaction
+    # directly instead of depending on batch formatting details.
+    touch "$T/quarantine_apply"
+    if grep -q '^table inet campus_dualwan' "$2"; then
       cp "$2" "$T/nft"
     else
       : > "$T/nft"
