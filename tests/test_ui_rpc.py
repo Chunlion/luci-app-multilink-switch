@@ -166,6 +166,7 @@ if (t('unknown') !== 'unknown') process.exit(3);
         self.assertIn("setAttribute('role', failed ? 'alert'", view)
         self.assertIn("el('details', {class:'cdw-onboarding'}", view)
         self.assertIn("el('summary', {}, t('首次启用前检查'))", view)
+        self.assertIn("c[k] + t('（当前不可选）')", view)
         self.assertIn('LAN/Wi-Fi 管理路由器', view)
         self.assertIn('两条不同的逻辑上联', view)
         self.assertIn('先启用单线路并确认状态', view)
