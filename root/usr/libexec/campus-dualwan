@@ -104,7 +104,7 @@ run_artifacts_safe() {
         [ -e "$path" ] || [ -L "$path" ] || continue
         entry=${path##*/}
         case "$entry" in
-            controller.lock|probe.lock|detail.tmp|detail|guard.rollback|guard.live.rollback|guard.restore|guard.new|guard.live.new|guard|guard.live|batch|old.guard|before|candidate|transition|active.guard|empty|renew.guard|quarantine.guard.new|quarantine.batch|identity_fault.tmp|identity_fault|quarantine.tmp|quarantine|auth.tmp|auth|auth_time|backoff|retry|login|recheck) ;;
+            controller.lock|probe.lock|detail.tmp|detail|guard.rollback|guard.live.rollback|guard.restore|guard.new|guard.live.new|guard.probe|guard|guard.live|batch|old.guard|before|candidate|transition|active.guard|empty|renew.guard|quarantine.guard.new|quarantine.batch|identity_fault.tmp|identity_fault|quarantine.tmp|quarantine|auth.tmp|auth|auth_time|backoff|retry|login|recheck) ;;
             *) return 1;;
         esac
         regular_artifact "$path" || return 1
@@ -437,9 +437,28 @@ routing_safe() {
 # nft normalises rule syntax when listing a table. Compare its own stateless
 # output so packet counters can advance but external edits are never deleted.
 guard_owned() {
+    local rc
     regular_artifact "$RUN/guard" && regular_artifact "$RUN/guard.live" &&
-        [ -s "$RUN/guard" ] && [ -s "$RUN/guard.live" ] &&
-        nft -s list table inet campus_dualwan 2>/dev/null | cmp -s - "$RUN/guard.live"
+        [ -s "$RUN/guard" ] && [ -s "$RUN/guard.live" ] || return 1
+    nft_snapshot "$RUN/guard.probe" || return 1
+    cmp -s "$RUN/guard.probe" "$RUN/guard.live"
+    rc=$?
+    safe_remove "$RUN/guard.probe" || return 1
+    return "$rc"
+}
+# Capture nft output only when the producer itself succeeds. The temporary is
+# created with noclobber/umask so a raced symlink or hardlink is rejected.
+nft_snapshot() {
+    local path=$1 rc
+    [ -n "$path" ] || return 1
+    safe_remove "$path" || return 1
+    ( set -C; umask 077; nft -s list table inet campus_dualwan >"$path" 2>/dev/null )
+    rc=$?
+    if [ "$rc" -ne 0 ] || ! regular_artifact "$path" || [ ! -s "$path" ]; then
+        safe_remove "$path" 2>/dev/null || :
+        return 1
+    fi
+    return 0
 }
 guard_set() {
     # Install a transaction/selection guard only on LAN forwarding out the two managed
@@ -476,8 +495,7 @@ guard_set() {
         }
     fi
     if [ -s "$file" ]; then
-        if ! nft -s list table inet campus_dualwan | private_write "$RUN/guard.live.new" ||
-           [ ! -s "$RUN/guard.live.new" ]; then
+        if ! nft_snapshot "$RUN/guard.live.new"; then
             safe_remove_all "$RUN/guard.new" "$RUN/guard.live.new" "$RUN/batch"
             # Reinstall the previously proven table when possible. If this
             # recovery itself fails, mark the state unknown and remain blocked.
@@ -892,8 +910,7 @@ quarantine_identity() {
         identity_fault_mark
         return 1
     }
-    if ! nft -s list table inet campus_dualwan | private_write "$RUN/guard.live.new" ||
-       [ ! -s "$RUN/guard.live.new" ]; then
+    if ! nft_snapshot "$RUN/guard.live.new"; then
         safe_remove_all "$RUN/quarantine.batch" "$RUN/guard.live.new"
         identity_fault_mark
         return 1
