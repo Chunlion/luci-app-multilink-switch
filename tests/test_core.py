@@ -107,9 +107,10 @@ class Core(unittest.TestCase):
         self.stock=self.t/'etc/config/mwan3'; self.stock.write_text("config globals 'globals'\n option mmx_mask '0x3F00'\n")
         import hashlib
         code=SCRIPT.read_text().replace('391fce13910b62ebfdecd4be1230ea06f5d1ede250c24f4aeaecfd7e4d355905',hashlib.sha256(self.stock.read_bytes()).hexdigest())
-        for key,value in dict(ETC='etc',RUN='run',STATE='state',MW='bin/mwaninit',SELF='bin/owninit',AUTH='bin/auth',HOOK='hook',MWRUN='mwrun',RPCLOCK='rpclock',RPCGUARD='rpcguard').items():
+        for key,value in dict(ETC='etc',RUN='run',STATE='state',QUOTA='quota',QUOTA_TMP='quota.new',MW='bin/mwaninit',SELF='bin/owninit',AUTH='bin/auth',HOOK='hook',MWRUN='mwrun',RPCLOCK='rpclock',RPCGUARD='rpcguard').items():
             import re
-            code=re.sub(r'^'+key+r'=.*$',key+'='+shlex.quote(str(self.t/value)),code,flags=re.M)
+            replacement = lambda _match: key + '=' + shlex.quote(str(self.t / value))
+            code=re.sub(r'^'+key+r'=.*$',replacement,code,flags=re.M)
         helper=self.t/'jshn'; helper.write_text('json_init() { : >"$T/json"; }; json_add_string() { printf "%s=%s\n" "$1" "$2" >>"$T/json"; }; json_dump() { cat "$T/json"; }')
         code=code.replace('/usr/share/libubox/jshn.sh', str(helper))
         self.scr=self.t/'cdw'; self.scr.write_text(code); self.scr.chmod(0o755)
