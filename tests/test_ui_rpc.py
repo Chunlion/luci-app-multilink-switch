@@ -104,6 +104,12 @@ if (t('unknown') !== 'unknown') process.exit(3);
         self.assertNotIn("notify('保存并应用请求超时", view)
         self.assertNotIn("notify('未收到路由器确认；", view)
 
+    def test_disabling_dualwan_requires_confirmation(self):
+        view = VIEW.read_text()
+        self.assertIn("const disabling = (c.enabled === true || c.enabled === 1 || c.enabled === '1') && cfg.enabled === false;", view)
+        self.assertIn("window.confirm(t('关闭双线路管理后，当前上网出口会立即改变，可能造成短暂断线。确认继续吗？'))", view)
+        self.assertIn("notify(t('已取消关闭双线路管理。'), false)", view)
+
     def test_scoped_acl_and_menu(self):
         acl = json.loads((PROJ/'root/usr/share/rpcd/acl.d/luci-app-campus-dualwan.json').read_text())
         rule = acl['luci-app-campus-dualwan']

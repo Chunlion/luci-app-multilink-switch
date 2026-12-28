@@ -440,6 +440,12 @@ return view.extend({
 			if (!focusInvalid(form)) return;
 			const cfg = readForm();
 			const action = forget.checked ? 'clear' : pw.value ? 'set' : 'keep';
+			const disabling = (c.enabled === true || c.enabled === 1 || c.enabled === '1') && cfg.enabled === false;
+			if (disabling && typeof window !== 'undefined' && typeof window.confirm === 'function' &&
+				!window.confirm(t('关闭双线路管理后，当前上网出口会立即改变，可能造成短暂断线。确认继续吗？'))) {
+				notify(t('已取消关闭双线路管理。'), false);
+				return;
+			}
 			actionInFlight = true; busy = true; sync();
 			const actionRevision = revision;
 			try {
