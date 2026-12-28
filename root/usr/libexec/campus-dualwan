@@ -1188,6 +1188,25 @@ probe_ping6() {
         ping -6 "$@"
     fi
 }
+probe_exit_ip() {
+    local family=$1 device=$2 endpoint body candidate ip_family
+    PROBE_EXIT_IP=''
+    command -v curl >/dev/null 2>&1 || return 0
+    if [ "$family" = 4 ]; then ip_family=-4; else ip_family=-6; fi
+    for endpoint in api.ipify.org api6.ipify.org ifconfig.me/ip myip.ipip.net; do
+        body=$(curl -fsS "$ip_family" --interface "$device" --connect-timeout 2 --max-time 4 "https://$endpoint" 2>/dev/null) || continue
+        candidate=$(printf '%s' "$body" | tr -d '[:space:]')
+        if [ "$family" = 4 ]; then
+            if printf '%s' "$candidate" | grep -Eq '^[0-9]+([.][0-9]+){3}$'; then PROBE_EXIT_IP=$candidate; return 0; fi
+            candidate=$(printf '%s' "$body" | grep -Eo '[0-9]{1,3}([.][0-9]{1,3}){3}' | sed -n '1p')
+            if printf '%s' "$candidate" | grep -Eq '^[0-9]+([.][0-9]+){3}$'; then PROBE_EXIT_IP=$candidate; return 0; fi
+        else
+            if printf '%s' "$candidate" | grep -Eq '^[0-9A-Fa-f:]+$' && printf '%s' "$candidate" | grep -q ':'; then PROBE_EXIT_IP=$candidate; return 0; fi
+            candidate=$(printf '%s' "$body" | grep -Eo '([0-9A-Fa-f]{1,4}:){2,}[0-9A-Fa-f]{1,4}' | sed -n '1p')
+            if printf '%s' "$candidate" | grep -Eq '^[0-9A-Fa-f:]+$' && printf '%s' "$candidate" | grep -q ':'; then PROBE_EXIT_IP=$candidate; return 0; fi
+        fi
+    done
+}
 probe_result() {
     local status=$1 device=$2 target=$3 detail=$4 latency=$5 exit_ip=$6
     json_add_string status "$status"
@@ -1199,7 +1218,7 @@ probe_result() {
     json_add_string detail "$detail"
 }
 probe_one() {
-    local family=$1 iface=$2 target=$3 st d address routes output latency rc ip_endpoint ip_family
+    local family=$1 iface=$2 target=$3 st d address routes output latency rc
     PROBE_STATUS=unconfigured PROBE_DEVICE= PROBE_DETAIL='interface not configured' PROBE_LATENCY='' PROBE_EXIT_IP=''
     [ -n "$iface" ] || return 0
     iface_name "$iface" || { PROBE_STATUS=unconfigured; return 0; }
@@ -1239,16 +1258,7 @@ probe_one() {
     fi
     [ -n "$latency" ] || { PROBE_STATUS=error; PROBE_DETAIL='ping returned no measurable latency'; return 0; }
     PROBE_STATUS=online; PROBE_LATENCY=$latency; PROBE_DETAIL='measured successfully'
-    if command -v curl >/dev/null 2>&1; then
-        if [ "$family" = 4 ]; then ip_endpoint=https://api.ipify.org; ip_family=-4; else ip_endpoint=https://api6.ipify.org; ip_family=-6; fi
-        PROBE_EXIT_IP=$(curl -fsS "$ip_family" --interface "$d" --connect-timeout 3 --max-time 6 "$ip_endpoint" 2>/dev/null |
-            sed -n '1p' | tr -d '[:space:]')
-        if [ "$family" = 4 ]; then
-            printf '%s' "$PROBE_EXIT_IP" | grep -Eq '^[0-9]+([.][0-9]+){3}$' || PROBE_EXIT_IP=''
-        else
-            printf '%s' "$PROBE_EXIT_IP" | grep -Eq '^[0-9A-Fa-f:]+$' && printf '%s' "$PROBE_EXIT_IP" | grep -q ':' || PROBE_EXIT_IP=''
-        fi
-    fi
+    probe_exit_ip "$family" "$d"
 }
 probe_line() {
     local role=$1 iface4=$2 iface6=$3
