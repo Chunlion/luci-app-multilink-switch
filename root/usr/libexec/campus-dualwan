@@ -405,15 +405,19 @@ routing_safe() {
           }
           NF {
             t=254
+            has_table=0
             for (i=1;i<NF;i++) {
-                if ($i=="table" && $(i+1)~/^(main|default|[0-9]+)$/) {
+                if ($i=="table" && i<NF) {
                     t=$(i+1)
+                    has_table=1
                     break
                 }
             }
             key=route_key()
             if (key=="") exit 1
-            if (t==254 || t=="main") main[key]++
+            # No selector and explicit main/254 are the main table. Any other
+            # selector (including local/default/symbolic tables) is not main.
+            if (!has_table || t=="main" || t==254 || t=="254") main[key]++
             else if (t~/^[0-9]+$/ && t+0>0 && t+0<=60) {
                 if (!owned[t]) exit 1
                 # Count per table: each managed table may carry one copy of a
