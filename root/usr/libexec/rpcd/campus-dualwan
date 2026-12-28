@@ -202,7 +202,8 @@ function get() {
 	for (let k in fields) {
 		let val=o[k] ?? '';
 		if (k=='enabled' || k=='auto_login') v[k]=(val=='1');
-		else if (k=='interval' || k=='campus_weight' || k=='f50_weight' || k=='campus_quota_mb' || k=='f50_quota_mb') v[k]=int(val);
+		else if (k=='campus_quota_mb' || k=='f50_quota_mb') v[k]=(val==='' ? 0 : int(val));
+		else if (k=='interval' || k=='campus_weight' || k=='f50_weight') v[k]=int(val);
 		else if (k=='quota_auto_switch') v[k]=(val==='' || val=='1');
 		else v[k]=val;
 	}
