@@ -86,6 +86,7 @@ return view.extend({
 		const c = ro ? {} : loaded.config, names = ro ? [] : loaded.interfaces.filter(s => typeof s === 'string');
 		const controls = {}, states = {};
 		let busy = false, actionInFlight = false, dirty = false, revision = 0, savedRevision = loaded && loaded.revision;
+		let verificationPending = false, actionPhase = 'idle';
 		const refreshButton = el('button',{class:'cbi-button cbi-button-neutral',type:'button'},t('刷新状态'));
 		const probeButton = el('button',{class:'cbi-button cbi-button-action',type:'button'},t('测试线路延迟'));
 		const onboarding = el('details', {class:'cdw-onboarding'},
@@ -97,7 +98,7 @@ return view.extend({
 				el('li', {}, t('IPv6 双线需事先具备 NAT66 和各自默认路由，插件不会代开。'))));
 		const stylesheet = el('link', {rel:'stylesheet', href:L.resource('view/campus-dualwan.css')});
 		document.head.appendChild(stylesheet);
-		const root = el('div', {class:'cdw'},
+		const root = el('div', {'class':'cdw', 'data-cdw-action-phase': actionPhase},
 			el('header', {class:'cdw-header'},
 				el('div', {class:'cdw-intro'},
 				el('h1', {}, t('多设备自由切换')),
@@ -160,6 +161,11 @@ return view.extend({
 					statusCards[k].setAttribute('data-state', 'unknown');
 				});
 				Object.values(lineCards).forEach(({badge}) => { badge.textContent=t('暂无数据'); badge.setAttribute('data-state','unknown'); });
+				if (verificationPending) {
+					verificationPending = false;
+					setActionPhase('unknown');
+					notify(t('配置已提交，但状态验证失败。请点击“刷新状态”确认，或重试应用。'), true);
+				}
 				return;
 			}
 			for (const k of ['v4','v6','auth','campus','f50']) {
@@ -174,6 +180,11 @@ return view.extend({
 				.filter(v => typeof v === 'string' && v).join('');
 			const strategyMeta = typeof s.detail === 'string' && s.detail || t('已应用 · 仅管理 LAN 转发的新连接');
 			for (const k of ['v4','v6']) strategyCards[k].meta.textContent = strategyMeta + (s.updated ? t(' · 读取时间 · ') + s.updated : '');
+			if (verificationPending) {
+				verificationPending = false;
+				setActionPhase('success');
+				notify(t('已收到应用确认，状态刷新成功。'), false);
+			}
 			const q = s.quota;
 			if (!q) quotaSummary.textContent = t('流量限额状态等待读取。');
 			else if (q.campus_status === '状态无效' || q.f50_status === '状态无效')
@@ -419,6 +430,10 @@ return view.extend({
 		const save = el('button',{class:'cbi-button cbi-button-positive',type:'submit'},t('保存并应用'));
 		box.appendChild(el('div',{class:'cdw-footer'}, save, undo));
 		form.appendChild(box); root.appendChild(dirtyBanner); root.appendChild(form); root.appendChild(note);
+		function setActionPhase(phase) {
+			actionPhase = phase;
+			root.setAttribute('data-cdw-action-phase', phase);
+		}
 		function notify(t, failed) {
 			note.textContent = t;
 			note.className = failed ? 'cdw-msg alert-message warning' : 'cdw-msg';
@@ -544,18 +559,19 @@ return view.extend({
 		}
 		loginButton.addEventListener('click', async () => {
 			if (ro || busy || actionInFlight || loginButton.disabled) return;
-			actionInFlight = true; busy = true; loginButton.textContent = t('认证请求中…'); sync();
+			actionInFlight = true; busy = true; setActionPhase('authenticating'); loginButton.textContent = t('认证请求中…'); sync();
 			const actionRevision = revision;
 			try {
 				const res = await requestAction(login);
 				if (!isLive(actionRevision)) return;
 				notify(res.message || t('请查看认证状态。'), !res.ok);
-				busy = false; sync();
+				busy = false; setActionPhase('idle'); sync();
 			} catch (error) {
 				if (!isLive(actionRevision)) return;
 				if (isTimeout(error))
 					notify(t('认证请求超时，结果未知。请刷新状态，不要立即重复认证。'), true);
 				else notify(t('未收到认证请求的结果，请先核对状态。'), true);
+				setActionPhase('unknown');
 			} finally {
 				if (!isLive(actionRevision)) return;
 				loginButton.textContent = t('立即检查并认证'); busy = false; sync();
@@ -572,22 +588,27 @@ return view.extend({
 				notify(t('已取消关闭双线路管理。'), false);
 				return;
 			}
-			actionInFlight = true; busy = true; sync();
+			actionInFlight = true; busy = true; setActionPhase('applying'); sync();
 			const actionRevision = revision;
 			try {
 				const res = await requestAction(() => applyConfig(cfg, action, pw.value, savedRevision));
 				if (!isLive(actionRevision)) return;
 				if (res && typeof res.revision === 'string') savedRevision = res.revision;
-				if (!res || !res.ok) { notify((res && res.message) || t('保存失败，未确认应用。'),true); return; }
+				if (!res || !res.ok) { setActionPhase('failed'); notify((res && res.message) || t('保存失败，未确认应用。'),true); return; }
 				if (action !== 'keep') c.has_password = action === 'set';
 				Object.assign(c,cfg); pw.value = ''; forget.checked = false; dirty = false;
 				pw.placeholder = c.has_password ? t('已保存；留空不修改') : t('未设置');
-				notify(res.message || t('已应用。'),false); busy = false; sync();
+				verificationPending = true;
+				setActionPhase('verifying');
+				notify(t('配置已提交，正在验证状态…'),false); busy = false; sync();
+				refresh(true);
 			} catch (error) {
 				if (!isLive(actionRevision)) return;
+				verificationPending = false;
+				setActionPhase('unknown');
 				if (isTimeout(error))
-					notify(t('保存并应用请求超时，结果未知。请刷新状态，确认设置是否已应用后再试。'), true);
-				else notify(t('未收到路由器确认；请刷新页面，核对已保存的设置后再试。'), true);
+					notify(t('保存并应用请求超时，结果未知。请点击“刷新状态”验证，或重试应用。'), true);
+				else notify(t('未收到路由器确认；请刷新页面核对设置，或重试应用。'), true);
 			}
 			finally {
 				if (!isLive(actionRevision)) return;
