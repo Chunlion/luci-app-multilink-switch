@@ -16,6 +16,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   packages:
+    # SDK download/build steps are bounded so a stalled runner is cancelled.
+    timeout-minutes: 60
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false

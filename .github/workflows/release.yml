@@ -20,6 +20,7 @@ concurrency:
 
 jobs:
   prepare:
+    timeout-minutes: 10
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.target.outputs.tag }}
@@ -78,6 +79,7 @@ jobs:
 
   packages:
     needs: prepare
+    timeout-minutes: 60
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -139,6 +141,7 @@ jobs:
 
   bundle:
     needs: [prepare, packages]
+    timeout-minutes: 15
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -201,6 +204,7 @@ jobs:
 
   draft-release:
     needs: [prepare, bundle]
+    timeout-minutes: 10
     # This is the only job with write permission. It is reached only after an
     # explicit workflow_dispatch and a pre-existing, exact v0.1.0-r3 tag.
     permissions:
