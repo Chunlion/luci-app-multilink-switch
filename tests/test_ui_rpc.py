@@ -595,4 +595,15 @@ class BrowserView(unittest.TestCase):
             page.close()
             browser.close()
 
+
+    def test_disabled_action_exposes_reason_contract(self):
+        view = VIEW.read_text()
+        self.assertIn("id:'cdw-login-hint'", view)
+        self.assertIn("loginButton.setAttribute('aria-describedby', 'cdw-message cdw-login-hint')", view)
+        self.assertIn("t('请先保存当前配置。')", view)
+        self.assertIn("t('请先启用双线路管理。')", view)
+        self.assertIn("t('请先选择校园网和 F50 两条上联接口。')", view)
+        self.assertIn("t('校园网和 F50 不能使用同一个接口。')", view)
+        self.assertIn("t('选择 F50 出口前，请先配置校园网 IPv6 接口。')", view)
+
 if __name__=='__main__': unittest.main()
