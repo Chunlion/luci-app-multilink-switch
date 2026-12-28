@@ -53,6 +53,7 @@ class ViewContract(unittest.TestCase):
             '线路接口', '校园网认证', '立即检查并认证', '撤销编辑',
             '保存并应用', '清除已保存的密码', '校园网权重', 'F50 权重',
             'IPv4 出口', 'IPv6 出口', '当前账号仅可查看状态。', '测量双线路延迟',
+			'流量限额状态无效，已暂停自动限额切换。请检查路由器上的限额状态文件。',
         ):
             self.assertIn(f"t('{copy}')", view)
         node = shutil.which('node')
@@ -168,6 +169,8 @@ if (t('unknown') !== 'unknown') process.exit(3);
         self.assertNotIn("t(' · 校园网检测 ')", view)
         self.assertNotIn("t(' · 状态刷新 ')", view)
         self.assertIn('检测记录时间不等于当前线路健康；读取失败不代表线路断网。', view)
+        self.assertIn("q.campus_status === '状态无效'", view)
+        self.assertIn('校园网已用 %s / %s MiB，F50 已用 %s / %s MiB。校园网：%s，F50：%s。', view)
         self.assertNotIn("statusMeta = el('small', {'aria-hidden':'true'})", view)
         self.assertIn('IPv4 已安装策略', view)
         self.assertIn('校园网 IPv4 健康', view)
