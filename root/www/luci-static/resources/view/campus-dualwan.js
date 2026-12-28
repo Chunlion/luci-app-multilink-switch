@@ -134,7 +134,7 @@ return view.extend({
 			if (verificationPending) {
 				verificationPending = false;
 				setActionPhase('success');
-				notify(t('配置已应用，状态验证成功。'), false);
+				notify(t('已收到应用确认，状态刷新成功。'), false);
 			}
 		}
 		let refreshPending = false, pendingRefresh = null, needsRefresh = false;
