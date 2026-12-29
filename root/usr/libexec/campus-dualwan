@@ -215,15 +215,51 @@ device_rule_items() {
 private_ipv4() {
     printf '%s\n' "$1" | awk -F. 'NF==4 && ($1==10 || ($1==192 && $2==168) || ($1==172 && $2>=16 && $2<=31)) {ok=1;for(i=1;i<=4;i++)if($i !~ /^[0-9]+$/ || $i>255)ok=0} END {exit !ok}'
 }
-device_rules_valid() {
-    local item ip line seen=''
+mac_address() {
+    case "$1" in
+        [0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]) return 0;;
+        *) return 1;;
+    esac
+}
+normalize_mac() { printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]'; }
+lease_ipv4_for_mac() {
+    local mac=$1
+    mac_address "$mac" || return 1
+    mac=$(normalize_mac "$mac")
+    awk -v mac="$mac" 'tolower($2)==mac && NF>=3 && $3 ~ /^[0-9]+([.][0-9]+){3}$/ { print $3; exit }' /tmp/dhcp.leases 2>/dev/null | while read -r ip; do
+        private_ipv4 "$ip" && printf '%s\n' "$ip"
+    done
+}
+active_device_rule_items() {
+    local item key role ip seen=''
     for item in $(device_rule_items); do
-        ip=${item%%|*}; line=${item#*|}
-        [ "$item" != "$ip" ] || return 1
-        private_ipv4 "$ip" || return 1
-        case "$line" in campus|f50) ;; *) return 1;; esac
-        case " $seen " in *" $ip "*) return 1;; esac
+        key=${item%%|*}; role=${item#*|}; ip=''
+        if private_ipv4 "$key"; then
+            ip=$key
+        elif mac_address "$key"; then
+            ip=$(lease_ipv4_for_mac "$key")
+        fi
+        private_ipv4 "$ip" || continue
+        case " $seen " in *" $ip "*) continue;; esac
         seen="$seen $ip"
+        printf '%s|%s\n' "$ip" "$role"
+    done
+}
+device_rules_valid() {
+    local item identity line key seen=''
+    for item in $(device_rule_items); do
+        identity=${item%%|*}; line=${item#*|}
+        [ "$item" != "$identity" ] || return 1
+        if private_ipv4 "$identity"; then
+            key="ip:$identity"
+        elif mac_address "$identity"; then
+            key="mac:$(normalize_mac "$identity")"
+        else
+            return 1
+        fi
+        case "$line" in campus|f50) ;; *) return 1;; esac
+        case " $seen " in *" $key "*) return 1;; esac
+        seen="$seen $key"
     done
 }
 device_rule_uses() {
@@ -479,7 +515,7 @@ member_block() {
 device_policy_block() {
     local fam=$1 index=0 item ip role policy
     [ "$fam" = 4 ] || return 0
-    for item in $(device_rule_items); do
+    for item in $(active_device_rule_items); do
         ip=${item%%|*}; role=${item#*|}
         policy="cdw4d$index"
         printf "config policy '%s'\n\toption last_resort 'unreachable'\n" "$policy"
@@ -487,6 +523,19 @@ device_policy_block() {
         printf "config rule 'cdw4r%s'\n\toption src_iface 'lan'\n\toption src_ip '%s'\n\toption family 'ipv4'\n\toption proto 'all'\n\toption use_policy '%s'\n" "$index" "$ip" "$policy"
         index=$((index+1))
     done
+}
+device_rules_dynamic() {
+    local item key
+    for item in $(device_rule_items); do
+        key=${item%%|*}
+        mac_address "$key" && return 0
+    done
+    return 1
+}
+device_rules_changed() {
+    device_rules_dynamic || return 1
+    render | cmp -s - "$ETC/config/mwan3" && return 1
+    return 0
 }
 policy_block() {
     local fam=$1 m=$2 ca=$3 fb=$4 active_c=${5:-0} active_f=${6:-0} role members='' target campus_metric=1 f50_metric=1
@@ -1467,6 +1516,16 @@ run_service() {
                     # every recovery artifact and report through bad().
                     locked apply_locked runtime || return 1
                     return 0
+                fi
+                if [ "$ok" = 1 ]; then
+                    # A MAC-backed device rule follows its current DHCP lease.
+                    # Re-render only when the resolved IPv4 changed, so a
+                    # lease renewal does not restart mwan3 unnecessarily.
+                    options
+                    if device_rules_changed; then
+                        ok=0
+                        next=0
+                    fi
                 fi
                 if [ "$ok" = 1 ] && ! "$MW" running >/dev/null 2>&1; then
                     ok=0

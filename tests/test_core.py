@@ -107,6 +107,7 @@ class Core(unittest.TestCase):
         self.stock=self.t/'etc/config/mwan3'; self.stock.write_text("config globals 'globals'\n option mmx_mask '0x3F00'\n")
         import hashlib
         code=SCRIPT.read_text().replace('391fce13910b62ebfdecd4be1230ea06f5d1ede250c24f4aeaecfd7e4d355905',hashlib.sha256(self.stock.read_bytes()).hexdigest())
+        code=code.replace('/tmp/dhcp.leases', str(self.t/'dhcp.leases'))
         for key,value in dict(ETC='etc',RUN='run',STATE='state',QUOTA='quota',QUOTA_TMP='quota.new',MW='bin/mwaninit',SELF='bin/owninit',AUTH='bin/auth',HOOK='hook',MWRUN='mwrun',RPCLOCK='rpclock',RPCGUARD='rpcguard').items():
             import re
             replacement = lambda _match: key + '=' + shlex.quote(str(self.t / value))
@@ -175,6 +176,17 @@ class Core(unittest.TestCase):
         self.assertIn("option enabled '1'", campus)
         self.assertIn("config rule 'cdw4r0'", rendered)
         self.assertIn("option use_policy 'cdw4'", rendered)
+    def test_device_mac_rule_follows_dhcp_lease(self):
+        mac='aa:bb:cc:dd:ee:ff'
+        self.change(device_rules=mac+'|f50')
+        (self.t/'dhcp.leases').write_text('100 '+mac+' 192.168.6.142 iphone *\n')
+        self.cli('apply')
+        self.assertIn("option src_ip '192.168.6.142'", self.stock.read_text())
+        (self.t/'dhcp.leases').write_text('200 '+mac+' 192.168.6.215 iphone *\n')
+        self.cli('boot')
+        rendered=self.stock.read_text()
+        self.assertIn("option src_ip '192.168.6.215'", rendered)
+        self.assertNotIn("option src_ip '192.168.6.142'", rendered)
     def test_exclude_foreign_lan_pd(self):
         (self.t/'pd-wan').touch(); (self.t/'foreign_pd').write_text('2001:db8:222::\n'); self.change(mode6='campus')
         self.cli('apply',False); self.assertFalse((self.t/'running').exists())

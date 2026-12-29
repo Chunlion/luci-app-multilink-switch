@@ -93,13 +93,23 @@ function private4(s) {
 	for (let b in a) if (!match(b,/^(0|[1-9][0-9]{0,2})$/) || int(b)>255) return false;
 	return a[0]=='10' || (a[0]=='192' && a[1]=='168') || (a[0]=='172' && +a[1]>=16 && +a[1]<=31);
 }
+function macAddress(s) {
+	return type(s)=='string' && match(s,/^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/);
+}
 function deviceRuleList(raw) {
 	let out=[], seen={};
 	if (type(raw)!='string' || !length(raw)) return out;
 	for (let item in split(raw,';')) {
 		let pair=split(item,'|');
-		if (length(pair)!=2 || !private4(pair[0]) || index(['campus','f50'],pair[1])<0 || seen[pair[0]]) continue;
-		seen[pair[0]]=true; push(out,{ip:pair[0],line:pair[1]});
+		if (length(pair)!=2 || index(['campus','f50'],pair[1])<0) continue;
+		if (private4(pair[0])) {
+			if (seen['ip:'+pair[0]]) continue;
+			seen['ip:'+pair[0]]=true; push(out,{ip:pair[0],line:pair[1]});
+		} else if (macAddress(pair[0])) {
+			let mac=lc(pair[0]);
+			if (seen['mac:'+mac]) continue;
+			seen['mac:'+mac]=true; push(out,{mac:mac,line:pair[1]});
+		}
 	}
 	return out;
 }
@@ -108,7 +118,7 @@ function deviceRuleValue(list) {
 	if (type(list)!='array') return raw;
 	for (let rule in list) {
 		if (count++) raw+=';';
-		raw+=rule.ip+'|'+rule.line;
+		raw+=(rule.mac ? lc(rule.mac) : rule.ip)+'|'+rule.line;
 	}
 	return raw;
 }
@@ -135,11 +145,11 @@ function devices() {
 		let assoc=commandJson(sprintf("ubus call iwinfo assoclist '%J' 2>/dev/null",{device:device}),131072);
 		if (!assoc || type(assoc.results)!='array') continue;
 		for (let station in assoc.results) {
-			if (station.authorized===false || type(station.mac)!='string') continue;
-			let lease=leases[lc(station.mac)];
+			if (station.authorized===false || !macAddress(station.mac)) continue;
+			let mac=lc(station.mac), lease=leases[mac];
 			if (!lease || seen[lease.ip]) continue;
 			let label=textok(lease.name,64) && lease.name!='*' ? lease.name : 'Wi-Fi 设备';
-			seen[lease.ip]=true; push(out,{ip:lease.ip,name:label});
+			seen[lease.ip]=true; push(out,{mac:mac,ip:lease.ip,name:label});
 		}
 	}
 	return {ok:true,devices:out};
@@ -159,11 +169,15 @@ function check(v,action,pw) {
 	for (let k in ['campus_name','f50_name'])
 		if (!textok(v[k],32)) return '线路显示名称不能超过 32 个字符，且不能包含控制字符。';
 	if (type(v.device_rules)!='array' || length(v.device_rules)>32) return '按设备出口最多配置 32 条 IPv4 规则。';
-	let deviceIps={};
+	let deviceKeys={};
 	for (let rule in v.device_rules) {
-		if (type(rule)!='object' || !private4(rule.ip) || index(['campus','f50'],rule.line)<0 || deviceIps[rule.ip])
-			return '按设备出口规则无效，请检查 IPv4 地址和线路。';
-		deviceIps[rule.ip]=true;
+		if (type(rule)!='object' || index(['campus','f50'],rule.line)<0) return '按设备出口规则无效，请检查设备和线路。';
+		let key='';
+		if (rule.mac && !rule.ip && macAddress(rule.mac)) key='mac:'+lc(rule.mac);
+		else if (rule.ip && !rule.mac && private4(rule.ip)) key='ip:'+rule.ip;
+		else return '按设备出口规则无效，请检查设备和线路。';
+		if (deviceKeys[key]) return '按设备出口规则无效，不能重复选择同一设备。';
+		deviceKeys[key]=true;
 	}
 	if (!private4(v.portal_ip)) return '请输入线路 A 认证服务器的私有 IPv4 地址。';
 	if (!textok(v.username,128) || !textok(pw,256) || index(['keep','set','clear'],action)<0 ||

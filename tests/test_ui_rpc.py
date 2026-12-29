@@ -239,10 +239,11 @@ if (t('unknown') !== 'unknown') process.exit(3);
     def test_device_rule_contract(self):
         view = VIEW.read_text()
         for token in ('getDevices', 'device_rules', 'cdw-device-settings', 'cdw-device-rule-list',
-                      '跟随全局策略', '当前没有已获取 IPv4 的连接 Wi-Fi 设备'):
+                      'Wi-Fi MAC', '设备更换 DHCP 地址后仍会跟随', '跟随全局策略',
+                      '当前没有已获取 IPv4 的连接 Wi-Fi 设备'):
             self.assertIn(token, view)
         rpc = APP.read_text()
-        for token in ("'device_rules'", 'function devices()', "assoclist '%J'", 'lc(station.mac)'):
+        for token in ("'device_rules'", 'function devices()', 'function macAddress(s)', "assoclist '%J'", 'lc(station.mac)', 'mac:'):
             self.assertIn(token, rpc)
         config = CONFIG.read_text()
         self.assertIn("option device_rules ''", config)
@@ -344,8 +345,13 @@ class NativeRpc(unittest.TestCase):
             self.assertFalse(self.apply(**opts)['ok'], opts)
         for opts in [dict(device_rules=[{'ip':'192.168.6.142','line':'campus'}, {'ip':'192.168.6.142','line':'f50'}]),
                      dict(device_rules=[{'ip':'127.0.0.1','line':'campus'}]),
-                     dict(device_rules=[{'ip':'192.168.6.142','line':'balance'}])]:
+                     dict(device_rules=[{'ip':'192.168.6.142','line':'balance'}]),
+                     dict(device_rules=[{'mac':'aa:bb:cc:dd:ee:ff','line':'campus'}, {'mac':'AA:BB:CC:DD:EE:FF','line':'f50'}])]:
             self.assertFalse(self.apply(**opts)['ok'], opts)
+    def test_mac_device_rule_roundtrip(self):
+        mac='AA:BB:CC:DD:EE:FF'
+        self.assertTrue(self.apply(device_rules=[{'mac':mac,'line':'f50'}])['ok'])
+        self.assertEqual(self.call('get')['config']['device_rules'], [{'mac':mac.lower(),'line':'f50'}])
     @unittest.skipUnless(os.environ.get('CDW_UBUS_TESTS')=='1', 'requires sandbox permission for local AF_UNIX sockets')
     def test_real_ubus_dispatch(self):
         # User has a chosen login in the actual LuCI session; this independent test

@@ -9,7 +9,7 @@ const api = (method, params) => rpc.declare({
 const getConfig = api('get'), getStatus = api('status'), getProbe = api('probe'), getDevices = api('devices');
 const applyConfig = api('apply', ['config', 'password_action', 'password', 'revision']), login = api('login');
 const STATUS_TIMEOUT_MS = 8000, PROBE_TIMEOUT_MS = 30000, ACTION_TIMEOUT_MS = 15000, PROBE_REFRESH_MS = 15 * 60 * 1000;
-const VIEW_ASSET_VERSION = '0.1.0-r15';
+const VIEW_ASSET_VERSION = '0.1.0-r17';
 const DEFAULT_LINE_NAMES = {campus:'校园网', f50:'F50'};
 let activeCleanup = null;
 function withTimeout(promise, timeoutMs) {
@@ -29,6 +29,9 @@ function t(message) { return typeof _ === 'function' ? _(message) : message; }
 
 function lineText(message, names) {
 	return String(message).replace(/线路 A/g, () => names.campus).replace(/线路 B/g, () => names.f50);
+}
+function isMac(value) {
+	return typeof value === 'string' && /^[0-9a-f]{2}(?::[0-9a-f]{2}){5}$/i.test(value);
 }
 
 function el(tag, attrs, ...children) {
@@ -96,8 +99,8 @@ return view.extend({
 		const lineNames = {campus:c.campus_name || DEFAULT_LINE_NAMES.campus, f50:c.f50_name || DEFAULT_LINE_NAMES.f50};
 		const names = ro ? [] : loaded.interfaces.filter(s => typeof s === 'string');
 		const deviceData = data[2];
-		const deviceCatalog = !ro && deviceData && Array.isArray(deviceData.devices) ? deviceData.devices.filter(d => d && typeof d.ip === 'string' && typeof d.name === 'string') : [];
-		const savedDeviceRules = !ro && Array.isArray(c.device_rules) ? c.device_rules.filter(r => r && typeof r.ip === 'string' && (r.line === 'campus' || r.line === 'f50')) : [];
+		const deviceCatalog = !ro && deviceData && Array.isArray(deviceData.devices) ? deviceData.devices.filter(d => d && isMac(d.mac) && typeof d.ip === 'string' && typeof d.name === 'string') : [];
+		const savedDeviceRules = !ro && Array.isArray(c.device_rules) ? c.device_rules.filter(r => r && (isMac(r.mac) || typeof r.ip === 'string') && (r.line === 'campus' || r.line === 'f50')) : [];
 		const modes = [
 			['campus', lineText(t('仅使用线路 A'), lineNames)], ['f50', lineText(t('仅使用线路 B'), lineNames)],
 			['campus_first', lineText(t('线路 A 优先，断线切到线路 B'), lineNames)], ['f50_first', lineText(t('线路 B 优先，断线切到线路 A'), lineNames)],
@@ -436,28 +439,40 @@ return view.extend({
 			el('summary',{},t('线路显示名称'),el('span',{class:'cdw-chevron','aria-hidden':'true'},'⌄')),
 			el('p',{},t('低频设置。只影响本页面显示，不改变实际接口、出口策略或认证线路。')),
 			el('div',{class:'cdw-grid'},field(lineText(t('线路 A 名称'), lineNames),controls.campus_name,t('留空恢复默认名称。')),field(lineText(t('线路 B 名称'), lineNames),controls.f50_name,t('留空恢复默认名称。')))));
-		const deviceRows = [], deviceByIp = {}, savedByIp = {};
-		for (const device of deviceCatalog) if (!deviceByIp[device.ip]) deviceByIp[device.ip] = device;
-		for (const rule of savedDeviceRules) if (!savedByIp[rule.ip]) savedByIp[rule.ip] = rule;
+		const deviceRows = [], deviceByMac = {}, deviceByIp = {}, savedByMac = {}, savedByIp = {};
+		for (const device of deviceCatalog) {
+			const mac = device.mac.toLowerCase();
+			if (!deviceByMac[mac]) deviceByMac[mac] = Object.assign({}, device, {mac});
+			if (!deviceByIp[device.ip]) deviceByIp[device.ip] = deviceByMac[mac];
+		}
+		for (const rule of savedDeviceRules) {
+			if (rule.mac && !savedByMac[rule.mac.toLowerCase()]) savedByMac[rule.mac.toLowerCase()] = rule;
+			if (rule.ip && !savedByIp[rule.ip]) savedByIp[rule.ip] = rule;
+		}
 		const deviceList = el('div',{class:'cdw-device-rule-list'});
 		const deviceDetails = el('details',{class:'cdw-inline-help cdw-device-settings'},
 			el('summary',{},t('按设备选择 IPv4 出口'),el('span',{class:'cdw-chevron','aria-hidden':'true'},'⌄')),
-			el('p',{},t('低频设置。只为选中的设备固定 IPv4 出口，未选择的设备继续跟随全局策略。设备列表来自当前连接到 Wi-Fi 且已获取 DHCP IPv4 的终端，刷新页面更新。')),
+			el('p',{},t('低频设置。规则按 Wi-Fi MAC 识别设备，设备更换 DHCP 地址后仍会跟随。未选择的设备继续跟随全局策略。设备列表来自当前连接到 Wi-Fi 且已获取 DHCP IPv4 的终端，刷新页面更新。')),
 			deviceList);
 		const deviceLineChoices = [['',t('跟随全局策略')],['campus',lineNames.campus],['f50',lineNames.f50]];
 		function addDeviceRow(rule) {
-			const current = deviceByIp[rule.ip];
+			const legacyIp = !rule.mac;
+			const savedMac = rule.mac ? rule.mac.toLowerCase() : '';
+			const current = savedMac ? deviceByMac[savedMac] : deviceByIp[rule.ip];
+			const mac = savedMac || (current && current.mac) || '';
+			const ip = (current && current.ip) || rule.ip || '';
 			const line = sel('device-line-' + deviceRows.length, deviceLineChoices, rule.line || '');
+			const identity = mac || ip;
 			const row = el('div',{class:'cdw-device-rule'},
 				el('div',{class:'cdw-device-rule-head'},
 					el('strong',{},current ? current.name : t('已保存设备')),
-					el('small',{},(current ? t('当前连接 · ') : t('当前未连接 · ')) + rule.ip)),
+					el('small',{},(current ? t('当前连接 · ') + ip + ' · ' + mac : t('当前未连接 · ') + (mac || ip)))),
 				field(t('IPv4 出口'),line));
-			deviceRows.push({ip:rule.ip,line,initialLine:rule.line || ''});
+			deviceRows.push({identity,mac,ip,line,legacyIp,initialLine:rule.line || ''});
 			deviceList.appendChild(row);
 		}
 		for (const rule of savedDeviceRules) addDeviceRow(rule);
-		for (const device of deviceCatalog) if (!savedByIp[device.ip]) addDeviceRow({ip:device.ip,line:''});
+		for (const device of deviceCatalog) if (!savedByMac[device.mac.toLowerCase()] && !savedByIp[device.ip]) addDeviceRow({mac:device.mac.toLowerCase(),ip:device.ip,name:device.name,line:''});
 		if (!deviceRows.length) deviceList.appendChild(el('p',{class:'cdw-note'},deviceData && deviceData.ok === false ?
 			t('暂时无法读取连接设备，请刷新页面重试。') : t('当前没有已获取 IPv4 的连接 Wi-Fi 设备。设备连接后刷新页面即可选择。')));
 		box.appendChild(deviceDetails);
@@ -529,7 +544,12 @@ return view.extend({
 				cfg[k] = n.type === 'checkbox' ? n.checked : n.type === 'number' ? Number(n.value) : n.value;
 				if (n.disabled && n.type === 'number') cfg[k] = c[k];
 			}
-			cfg.device_rules = deviceRows.filter(row => row.line.value).map(row => ({ip:row.ip,line:row.line.value}));
+			cfg.device_rules = deviceRows.filter(row => row.line.value).map(row => {
+				// Keep an untouched legacy IP rule readable. Once its line is
+				// changed, or for every new selection, persist the stable MAC.
+				const identity = row.legacyIp && row.line.value === row.initialLine ? {ip:row.ip} : row.mac ? {mac:row.mac} : {ip:row.ip};
+				return Object.assign(identity, {line:row.line.value});
+			});
 			return cfg;
 		}
 		function sameConfigValue(key, value, saved) {
