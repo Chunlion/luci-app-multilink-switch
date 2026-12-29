@@ -168,6 +168,23 @@ class Core(unittest.TestCase):
         self.assertLess(rendered.index("config rule 'cdw4r0'"), rendered.index("config rule 'cdw_lan4'"))
         self.assertIn("config member 'c4_f50'", rendered)
 
+    def test_fake_ip_rules_force_f50_before_global_policy(self):
+        self.cli('apply')
+        rendered = self.stock.read_text()
+        self.assertIn("option dest_ip '198.18.0.0/16'", rendered)
+        self.assertIn("option use_policy 'cdw_fake4'", rendered)
+        self.assertLess(rendered.index("config rule 'cdw_fake4'"), rendered.index("config rule 'cdw_lan4'"))
+        self.assertIn("list use_member 'c4_f50'", rendered)
+
+        (self.t/'masq6').write_text('1')
+        self.change(mode6='balance')
+        self.cli('apply')
+        rendered = self.stock.read_text()
+        self.assertIn("option dest_ip '2001:2::/64'", rendered)
+        self.assertIn("option use_policy 'cdw_fake6'", rendered)
+        self.assertLess(rendered.index("config rule 'cdw_fake6'"), rendered.index("config rule 'cdw_lan6'"))
+        self.assertIn("list use_member 'c6_f50'", rendered)
+
     def test_device_rule_enables_other_ipv4_uplink_and_keeps_ipv6_global(self):
         self.change(mode4='f50', device_rules='192.168.6.142|campus')
         self.cli('apply')
