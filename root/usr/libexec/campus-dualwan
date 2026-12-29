@@ -473,7 +473,7 @@ separate_subnets() {
 validate() {
     local kind v cm fm iface
     committed network && committed firewall || { bad '网络或防火墙存在未提交的更改，请先处理'; return 1; }
-    [ "$enabled" = 1 ] && mode "$m4" && { [ "$m6" = disabled ] || mode "$m6"; } && number "$cw" 1 100 && number "$fw" 1 100 && number "$gap" 30 3600 && quota_number "${qcm:-0}" && quota_number "${qfm:-0}" && quota_flag "${quota_auto:-0}" && device_rules_valid || { bad '配置值无效'; return 1; }
+    [ "$enabled" = 1 ] && mode "$m4" && { [ "$m6" = disabled ] || mode "$m6"; } && number "$cw" 1 100 && number "$fw" 1 100 && number "$gap" 15 3600 && quota_number "${qcm:-0}" && quota_number "${qfm:-0}" && quota_flag "${quota_auto:-0}" && device_rules_valid || { bad '配置值无效'; return 1; }
     for v in ip nft iptables ip6tables flock jsonfilter mwan3; do command -v "$v" >/dev/null || { bad "缺少组件：$v"; return 1; }; done
     [ -x "$MW" ] && [ -r "$HOOK" ] || { bad '请先安装匹配固件的 mwan3 2.x'; return 1; }
     nft list table inet fw4 >/dev/null 2>&1 || { bad '本插件需要正在运行的 firewall4'; return 1; }
@@ -545,10 +545,11 @@ fake_ip_policy_block() {
     printf "config rule 'cdw_fake_r%s'\n\toption dest_ip '%s'\n\toption family 'ipv%s'\n\toption proto 'all'\n\toption use_policy 'cdw_fake%s'\n" "$fam" "$network" "$fam" "$fam"
 }
 policy_block() {
-    local fam=$1 m=$2 ca=$3 fb=$4 active_c=${5:-0} active_f=${6:-0} role members='' target campus_metric=1 f50_metric=1
+    local fam=$1 m=$2 ca=$3 fb=$4 active_c=${5:-0} active_f=${6:-0} role members='' target campus_metric=1 f50_metric=1 campus_weight=1 f50_weight=1
     case "$m" in campus_first) f50_metric=2;; f50_first) campus_metric=2;; esac
-    [ "$active_c" = 1 ] && member_block "$fam" campus "$ca" "$cw" "$campus_metric"
-    [ "$active_f" = 1 ] && member_block "$fam" f50 "$fb" "$fw" "$f50_metric"
+    if [ "$m" = balance ]; then campus_weight=$cw; f50_weight=$fw; fi
+    [ "$active_c" = 1 ] && member_block "$fam" campus "$ca" "$campus_weight" "$campus_metric"
+    [ "$active_f" = 1 ] && member_block "$fam" f50 "$fb" "$f50_weight" "$f50_metric"
     if [ "$m" != disabled ]; then
         for role in campus f50; do
             wants "$m" "$role" || continue
@@ -1541,7 +1542,7 @@ run_service() {
                 fi
                 if [ "$ok" = 0 ] && locked reconcile; then ok=1; fi
                 if [ "$ok" = 1 ]; then
-                    gap=$(cfg interval); number "$gap" 30 3600 || gap=30
+                    gap=$(cfg interval); number "$gap" 15 3600 || gap=15
                     tick
                     next=$((now+gap))
                 else next=$((now+60)); fi

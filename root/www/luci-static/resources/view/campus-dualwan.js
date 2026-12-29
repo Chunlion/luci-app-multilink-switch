@@ -478,7 +478,7 @@ return view.extend({
 		box.appendChild(deviceDetails);
 		controls.portal_ip = input('portal_ip','text',c.portal_ip || '172.18.3.3',{maxlength:'15',inputmode:'decimal'});
 		controls.username = input('username','text',c.username,{maxlength:'128',autocomplete:'off'});
-		controls.interval = input('interval','number',c.interval || 30,{min:'30',max:'3600',step:'1'});
+		controls.interval = input('interval','number',c.interval || 15,{min:'15',max:'3600',step:'1'});
 		const pw = input('password','password','',{maxlength:'256',autocomplete:'new-password',
 			placeholder:c.has_password ? t('已保存；留空不修改') : t('未设置')});
 		const forget = input('forget','checkbox',false);

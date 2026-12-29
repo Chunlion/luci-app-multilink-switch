@@ -161,8 +161,8 @@ function check(v,action,pw) {
 	    type(v.enabled)!='bool' || type(v.auto_login)!='bool' || index(modes,v.mode4)<0 ||
 	    (v.mode6!='disabled' && index(modes,v.mode6)<0) || type(v.quota_auto_switch)!='bool') return '出口策略无效。';
 	for (let k in ['campus_weight','f50_weight','interval']) {
-		if (type(v[k])!='int' || v[k]<(k=='interval'?30:1) || v[k]>(k=='interval'?3600:100))
-			return '权重应为 1–100，检查间隔应为 30–3600 秒。';
+		if (type(v[k])!='int' || v[k]<(k=='interval'?15:1) || v[k]>(k=='interval'?3600:100))
+			return '权重应为 1–100，检查间隔应为 15–3600 秒。';
 	}
 	for (let k in ['campus_quota_mb','f50_quota_mb'])
 		if (type(v[k])!='int' || v[k]<0 || v[k]>1048576) return '每日流量限额应为 0–1048576 MiB，0 表示不限额。';
