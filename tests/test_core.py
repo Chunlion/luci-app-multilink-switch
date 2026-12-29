@@ -173,7 +173,7 @@ class Core(unittest.TestCase):
         rendered = self.stock.read_text()
         self.assertIn("option dest_ip '198.18.0.0/16'", rendered)
         self.assertIn("option use_policy 'cdw_fake4'", rendered)
-        self.assertLess(rendered.index("config rule 'cdw_fake4'"), rendered.index("config rule 'cdw_lan4'"))
+        self.assertLess(rendered.index("config rule 'cdw_fake_r4'"), rendered.index("config rule 'cdw_lan4'"))
         self.assertIn("list use_member 'c4_f50'", rendered)
 
         (self.t/'masq6').write_text('1')
@@ -182,7 +182,7 @@ class Core(unittest.TestCase):
         rendered = self.stock.read_text()
         self.assertIn("option dest_ip '2001:2::/64'", rendered)
         self.assertIn("option use_policy 'cdw_fake6'", rendered)
-        self.assertLess(rendered.index("config rule 'cdw_fake6'"), rendered.index("config rule 'cdw_lan6'"))
+        self.assertLess(rendered.index("config rule 'cdw_fake_r6'"), rendered.index("config rule 'cdw_lan6'"))
         self.assertIn("list use_member 'c6_f50'", rendered)
 
     def test_device_rule_enables_other_ipv4_uplink_and_keeps_ipv6_global(self):
