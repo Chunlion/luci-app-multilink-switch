@@ -307,6 +307,18 @@ class WatchdogCharacterization(test_core.Core):
         self.assertIn("ip daddr != 192.168.0.1", (self.t / "nft").read_text())
         self.assertNotIn("规则异常", self.cli("status").stdout)
 
+    def test_f50_route_loss_requests_dhcp_recovery(self):
+        self.cli("apply")
+        (self.t / "no-route").touch()
+        (self.t / "carrier").write_text("true\n")
+
+        self.run_steady_monitor_once()
+
+        log = (self.t / "log").read_text()
+        self.assertIn("ifdown f50", log)
+        self.assertIn("ifup f50", log)
+        self.assertTrue((self.t / "run/f50_recover").exists())
+
     def replace_nft_live_failure(self):
         script = r"""#!/bin/sh
 case "$*" in

@@ -116,7 +116,7 @@ class Core(unittest.TestCase):
         self.scr=self.t/'cdw'; self.scr.write_text(code); self.scr.chmod(0o755)
         (self.t/'hook').write_text('echo "$ACTION $INTERFACE" >> "$T/hooks"')
         mock=self.bin/'mock'; mock.write_text(MOCK); mock.chmod(0o755)
-        for k in ('mwan3','nft','ip','iptables','ip6tables','ubus','jsonfilter','uci','mwaninit','owninit','auth'):
+        for k in ('mwan3','nft','ip','iptables','ip6tables','ubus','jsonfilter','uci','mwaninit','owninit','auth','ifup','ifdown'):
             (self.bin/k).symlink_to(mock)
         (self.t/'mwrun/iface_state').mkdir(parents=True)
         self.env=dict(os.environ,T=str(self.t),PATH=str(self.bin)+':'+os.environ['PATH'])
@@ -269,6 +269,9 @@ class Core(unittest.TestCase):
         self.cli('apply'); (self.t/'check_rc').write_text('10'); (self.t/'login_rc').write_text('12'); self.cli('tick'); self.cli('tick')
         self.assertEqual((self.t/'log').read_text().count('auth login campus'),1)
         self.cli('login'); self.cli('tick'); self.assertEqual((self.t/'log').read_text().count('auth login campus'),2)
+    def test_unverified_login_retries_without_thirty_minute_backoff(self):
+        self.cli('apply'); (self.t/'check_rc').write_text('10'); (self.t/'login_rc').write_text('14'); self.cli('tick')
+        self.assertEqual((self.t/'run/backoff').read_text(), '30\n')
     def test_healthy_network_no_login_and_campus_online(self):
         self.cli('apply'); (self.t/'check_rc').write_text('0'); (self.t/'mwrun/iface_state/campus').write_text('offline')
         self.cli('tick'); self.assertNotIn('auth login',(self.t/'log').read_text()); self.assertEqual((self.t/'hooks').read_text().strip(),'connected campus')

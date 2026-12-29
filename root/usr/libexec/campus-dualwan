@@ -106,7 +106,7 @@ run_artifacts_safe() {
         [ -e "$path" ] || [ -L "$path" ] || continue
         entry=${path##*/}
         case "$entry" in
-            controller.lock|probe.lock|detail.tmp|detail|guard.rollback|guard.live.rollback|guard.restore|guard.new|guard.live.new|guard.probe|guard|guard.live|batch|old.guard|before|candidate|transition|active.guard|empty|renew.guard|quarantine.guard.new|quarantine.batch|identity_fault.tmp|identity_fault|quarantine.tmp|quarantine|auth.tmp|auth|auth_time|backoff|retry|login|recheck|quota.tmp) ;;
+            controller.lock|probe.lock|detail.tmp|detail|guard.rollback|guard.live.rollback|guard.restore|guard.new|guard.live.new|guard.probe|guard|guard.live|batch|old.guard|before|candidate|transition|active.guard|empty|renew.guard|quarantine.guard.new|quarantine.batch|identity_fault.tmp|identity_fault|quarantine.tmp|quarantine|auth.tmp|auth|auth_time|backoff|retry|login|recheck|quota.tmp|f50_recover) ;;
             *) return 1;;
         esac
         regular_artifact "$path" || return 1
@@ -309,6 +309,46 @@ device() {
         case "$val" in @*) parent=${val#@}; name "$parent" || return 1; val=$(l3 "$parent"); [ -n "$val" ] || val=$(uc "network.$parent.device");; esac
     fi
     devname "$val" || return 1; printf '%s\n' "$val"
+}
+# CDC-NCM re-enumeration can leave a carrier with a stale DHCP address or no
+# default route. Reset only the configured F50 interface and rate-limit it.
+recover_f50_ipv4() {
+    local iface st d up address route carrier physical now retry
+    iface=$(cfg f50_iface)
+    iface_name "$iface" || return 0
+    st=$(nstat "$iface") || return 0
+    d=$(printf '%s' "$st" | jf '@.l3_device')
+    [ -n "$d" ] || d=$(device "$iface")
+    devname "$d" || return 0
+    up=$(printf '%s' "$st" | jf '@.up')
+    address=$(printf '%s' "$st" | jf '@["ipv4-address"][0].address')
+    route=$(ip -4 route show table main default dev "$d" 2>/dev/null)
+    if [ "$up" = true ] && [ -n "$address" ]; then
+        case "$address" in
+            0.*) ;;
+            *) printf '%s\n' "$route" | grep -q '^default ' && {
+                safe_remove "$RUN/f50_recover"
+                return 0
+            };;
+        esac
+    fi
+    carrier=$(ubus call network.device status "{\"name\":\"$d\"}" 2>/dev/null | jf '@.carrier')
+    physical=$(cat "/sys/class/net/$d/carrier" 2>/dev/null)
+    [ "$carrier" = true ] || [ "$physical" = 1 ] || return 0
+    command -v ifdown >/dev/null 2>&1 && command -v ifup >/dev/null 2>&1 || return 0
+    now=$(cut -d. -f1 /proc/uptime)
+    retry=$(cat "$RUN/f50_recover" 2>/dev/null)
+    case "$retry" in ''|*[!0-9]*) retry=0;; esac
+    [ "$now" -ge "$retry" ] || return 0
+    printf '%s\n' "$((now+30))" | private_write "$RUN/f50_recover" || return 0
+    ifdown "$iface" >/dev/null 2>&1 || :
+    sleep 1
+    if ifup "$iface" >/dev/null 2>&1; then
+        note 'F50 IPv4 接口未获得有效地址或默认路由，已重新获取 DHCP'
+        return 2
+    fi
+    note 'F50 IPv4 接口恢复失败，已等待下一轮重试'
+    return 0
 }
 zone() {
     local z nets found
@@ -1019,7 +1059,7 @@ publish_health_inner() {
         delay=$(cat "$RUN/backoff" 2>/dev/null)
         number "$delay" 30 1800 || delay=30
         delay=$((delay*2)); [ "$delay" -le 1800 ] || delay=1800
-        case "$rc" in 12|14) delay=1800;; esac
+        case "$rc" in 12) delay=1800;; 14) delay=30;; esac
         printf '%s\n' "$delay" | private_write "$RUN/backoff" || return 1
         printf '%s\n' "$((now+delay))" | private_write "$RUN/retry" || return 1
     fi
@@ -1404,13 +1444,21 @@ reconcile_inner() {
 }
 reconcile() { rpc_guarded reconcile_inner; }
 run_service() {
-    local now next=0 gap ok=0
+    local now next=0 gap ok=0 recover=0
     # Poll cheap tmpfs signals, not UCI. An apply always schedules a fresh
     # check even if the previous interval was an hour. It never forces login.
     while :; do
         read -r now _ </proc/uptime
         now=${now%%.*}
         if [ "$now" -ge "$next" ] || { [ "$ok" = 1 ] && { [ -f "$RUN/login" ] || [ -f "$RUN/recheck" ]; }; }; then
+            recover=0
+            locked recover_f50_ipv4 || recover=$?
+            if [ "$recover" = 2 ]; then
+                ok=0
+                next=$((now+5))
+                sleep 1
+                continue
+            fi
             if rpc_idle; then
                 if [ "$(cfg enabled)" != 1 ]; then
                     # Reuse the transactional guard used by apply/stop. A
