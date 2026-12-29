@@ -537,6 +537,13 @@ device_rules_changed() {
     render | cmp -s - "$ETC/config/mwan3" && return 1
     return 0
 }
+fake_ip_policy_block() {
+    local fam=$1 active_f=$2 network
+    [ "$active_f" = 1 ] || return 0
+    if [ "$fam" = 4 ]; then network='198.18.0.0/16'; else network='2001:2::/64'; fi
+    printf "config policy 'cdw_fake%s'\n\toption last_resort 'unreachable'\n\tlist use_member 'c%s_f50'\n" "$fam" "$fam"
+    printf "config rule 'cdw_fake%s'\n\toption dest_ip '%s'\n\toption family 'ipv%s'\n\toption proto 'all'\n\toption use_policy 'cdw_fake%s'\n" "$fam" "$network" "$fam" "$fam"
+}
 policy_block() {
     local fam=$1 m=$2 ca=$3 fb=$4 active_c=${5:-0} active_f=${6:-0} role members='' target campus_metric=1 f50_metric=1 campus_weight=1 f50_weight=1
     case "$m" in campus_first) f50_metric=2;; f50_first) campus_metric=2;; esac
@@ -553,6 +560,7 @@ policy_block() {
         printf "config policy '%s'\n\toption last_resort 'unreachable'\n" "$target"
         for iface in $members; do printf "\tlist use_member '%s'\n" "$iface"; done
     else target=unreachable; fi
+    fake_ip_policy_block "$fam" "$active_f"
     device_policy_block "$fam"
     printf "config rule 'cdw_lan%s'\n\toption src_iface 'lan'\n\toption family 'ipv%s'\n\toption proto 'all'\n\toption use_policy '%s'\n" "$fam" "$fam" "$target"
 }
