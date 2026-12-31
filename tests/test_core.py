@@ -94,6 +94,7 @@ owninit) case "$1" in
  stop) rm -f "$T/service";;
  esac;;
 auth) case "$1" in check) exit "$(readv check_rc || echo 11)";; login) exit "$(readv login_rc || echo 12)";; esac;;
+ conntrack) echo "$*" >>"$T/conntrack"; exit 0;;
 esac
 '''
 
@@ -108,7 +109,8 @@ class Core(unittest.TestCase):
         import hashlib
         code=SCRIPT.read_text().replace('391fce13910b62ebfdecd4be1230ea06f5d1ede250c24f4aeaecfd7e4d355905',hashlib.sha256(self.stock.read_bytes()).hexdigest())
         code=code.replace('/tmp/dhcp.leases', str(self.t/'dhcp.leases'))
-        for key,value in dict(ETC='etc',RUN='run',STATE='state',QUOTA='quota',QUOTA_TMP='quota.new',MW='bin/mwaninit',SELF='bin/owninit',AUTH='bin/auth',HOOK='hook',MWRUN='mwrun',RPCLOCK='rpclock',RPCGUARD='rpcguard').items():
+        code=code.replace('/sys/class/net/', str(self.t/'sys/class/net/') + '/')
+        for key,value in dict(ETC='etc',RUN='run',STATE='state',QUOTA='quota',QUOTA_TMP='quota.new',QUOTA_RUNTIME='quota-runtime',QUOTA_RUNTIME_TMP='quota-runtime.new',MW='bin/mwaninit',SELF='bin/owninit',AUTH='bin/auth',HOOK='hook',MWRUN='mwrun',RPCLOCK='rpclock',RPCGUARD='rpcguard').items():
             import re
             replacement = lambda _match: key + '=' + shlex.quote(str(self.t / value))
             code=re.sub(r'^'+key+r'=.*$',replacement,code,flags=re.M)
@@ -117,9 +119,12 @@ class Core(unittest.TestCase):
         self.scr=self.t/'cdw'; self.scr.write_text(code); self.scr.chmod(0o755)
         (self.t/'hook').write_text('echo "$ACTION $INTERFACE" >> "$T/hooks"')
         mock=self.bin/'mock'; mock.write_text(MOCK); mock.chmod(0o755)
-        for k in ('mwan3','nft','ip','iptables','ip6tables','ubus','jsonfilter','uci','mwaninit','owninit','auth','ifup','ifdown'):
+        for k in ('mwan3','nft','ip','iptables','ip6tables','ubus','jsonfilter','uci','mwaninit','owninit','auth','ifup','ifdown','conntrack'):
             (self.bin/k).symlink_to(mock)
         (self.t/'mwrun/iface_state').mkdir(parents=True)
+        for dev in ('wan','eth1'):
+            path=self.t/'sys/class/net'/dev/'statistics'; path.mkdir(parents=True)
+            (path/'rx_bytes').write_text('0'); (path/'tx_bytes').write_text('0')
         self.env=dict(os.environ,T=str(self.t),PATH=str(self.bin)+':'+os.environ['PATH'])
         self.change(enabled='1', mode4='campus_first',mode6='disabled',campus_iface='campus',f50_iface='f50',campus_v6='c6',f50_v6='f6')
     def change(self,**changes):
@@ -303,7 +308,8 @@ class Core(unittest.TestCase):
         self.assertEqual((self.t/'run/backoff').read_text(), '30\n')
     def test_healthy_network_no_login_and_campus_online(self):
         self.cli('apply'); (self.t/'check_rc').write_text('0'); (self.t/'mwrun/iface_state/campus').write_text('offline')
-        self.cli('tick'); self.assertNotIn('auth login',(self.t/'log').read_text()); self.assertEqual((self.t/'hooks').read_text().strip(),'connected campus')
+        self.cli('tick'); self.assertNotIn('auth login',(self.t/'log').read_text())
+        self.cli('tick'); self.assertEqual((self.t/'hooks').read_text().strip(),'connected campus')
     def test_generic_outage_does_not_send_credentials(self):
         self.cli('apply'); (self.t/'check_rc').write_text('11'); self.cli('tick')
         self.assertNotIn('auth login',(self.t/'log').read_text())

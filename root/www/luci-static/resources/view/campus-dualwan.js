@@ -10,7 +10,7 @@ const getConfig = api('get'), getStatus = api('status'), getProbe = api('probe')
 const applyConfig = api('apply', ['config', 'password_action', 'password', 'revision']), login = api('login');
 const STATUS_TIMEOUT_MS = 8000, PROBE_TIMEOUT_MS = 30000, ACTION_TIMEOUT_MS = 15000,
 	VERIFY_RETRY_MS = 2000, VERIFY_RETRIES = 3, PROBE_REFRESH_MS = 15 * 60 * 1000;
-const VIEW_ASSET_VERSION = '0.1.0-r17';
+const VIEW_ASSET_VERSION = '0.1.0-r23';
 const DEFAULT_LINE_NAMES = {campus:'校园网', f50:'F50'};
 let activeCleanup = null;
 function withTimeout(promise, timeoutMs) {
@@ -67,7 +67,7 @@ function block(title, ...children) {
 function stateTone(value) {
 	const text = String(value || '');
 	if (!text || /未知|暂无数据/.test(text)) return 'unknown';
-	if (/规则异常|接口身份异常|已隔离|未连接|外网检测未通过|保护状态未确认/.test(text)) return 'error';
+	if (/规则异常|接口身份异常|隔离|未连接|外网检测未通过|保护状态未确认/.test(text)) return 'error';
 	if (/待查询|待更新|未检测|未启用|未托管|未选择|未获取|缺少|未就绪|等待|正在检测|不可用|尚未/.test(text)) return 'pending';
 	return 'ok';
 }
@@ -231,7 +231,10 @@ return view.extend({
 				.replace('%s', q.date || t('今日')).replace('%s', q.campus_used_mb || '0')
 				.replace('%s', q.campus_limit_mb === '0' ? t('不限额') : (q.campus_limit_mb || '0'))
 				.replace('%s', q.f50_used_mb || '0').replace('%s', q.f50_limit_mb === '0' ? t('不限额') : (q.f50_limit_mb || '0'))
-				.replace('%s', q.campus_status || t('未知')).replace('%s', q.f50_status || t('未知'));
+				.replace('%s', q.campus_status || t('未知')).replace('%s', q.f50_status || t('未知')) +
+				(typeof q.month_used_mb === 'string' ? ' ' + lineText(t('本月累计 %s MiB / 上限 %s MiB，%s。统计方向：%s。'), lineNames)
+					.replace('%s', q.month_used_mb).replace('%s', q.month_cap_mb === '0' ? t('不限额') : (q.month_cap_mb || '0'))
+					.replace('%s', q.month_status || t('累计中')).replace('%s', q.direction === 'rxtx' ? t('收发合计') : t('仅下行')) : '');
 		}
 		function showProbe(p) {
 			if (!p || p.ok === false) {
@@ -435,6 +438,15 @@ return view.extend({
 		controls.campus_quota_mb = input('campus_quota_mb','number', c.campus_quota_mb || 0, {min:'0',max:'1048576',step:'1'});
 		controls.f50_quota_mb = input('f50_quota_mb','number', c.f50_quota_mb || 0, {min:'0',max:'1048576',step:'1'});
 		controls.quota_auto_switch = input('quota_auto_switch','checkbox', c.quota_auto_switch !== false);
+		controls.quota_direction = sel('quota_direction',[['rx',t('仅统计下行（RX）')],['rxtx',t('收发合计（RX+TX）')]],c.quota_direction || 'rx');
+		controls.quota_month_free_mb = input('quota_month_free_mb','number', c.quota_month_free_mb ?? 204800, {min:'0',max:'1048576',step:'1'});
+		controls.quota_month_cap_mb = input('quota_month_cap_mb','number', c.quota_month_cap_mb ?? 409600, {min:'0',max:'1048576',step:'1'});
+		controls.flush_conntrack_on_switch = input('flush_conntrack_on_switch','checkbox', c.flush_conntrack_on_switch !== false);
+		controls.dns_failover = input('dns_failover','checkbox', c.dns_failover !== false);
+		controls.down_threshold = input('down_threshold','number', c.down_threshold || 3, {min:'1',max:'10',step:'1'});
+		controls.up_threshold = input('up_threshold','number', c.up_threshold || 2, {min:'1',max:'10',step:'1'});
+		controls.min_hold_sec = input('min_hold_sec','number', c.min_hold_sec ?? 60, {min:'0',max:'86400',step:'1'});
+		controls.campus_allow_nets = input('campus_allow_nets','text', c.campus_allow_nets || '172.18.3.3/32', {maxlength:'512',autocomplete:'off'});
 		const ratio = el('p',{class:'cdw-note cdw-ratio'});
 		const weights = el('div',{class:'cdw-grid'},
 			field(lineText(t('线路 A 权重'), lineNames), controls.campus_weight), field(lineText(t('线路 B 权重'), lineNames), controls.f50_weight));
@@ -456,7 +468,15 @@ return view.extend({
 			el('div',{class:'cdw-grid'},field(lineText(t('线路 A 额度（MiB/日，0 不限）'), lineNames),controls.campus_quota_mb),field(lineText(t('线路 B 额度（MiB/日，0 不限）'), lineNames),controls.f50_quota_mb)),
 			quotaSummary,
 			el('details',{class:'cdw-inline-help'},el('summary',{},t('查看限额说明'),el('span',{class:'cdw-chevron','aria-hidden':'true'},'⌄')),
-				el('p',{},t('限额按路由器本地日期统计每条线路的收发流量。达到额度后只影响新连接，已有连接继续保持。要自动切换到另一条线路，请使用主备或均衡模式。')))));
+				el('p',{},t('限额按路由器本地日期统计每条线路的流量，默认只计下行。达到额度后只影响新连接，已有连接继续保持。要自动切换到另一条线路，请使用主备或均衡模式。')))));
+		box.appendChild(block(t('月度流量与切换保护'),
+			el('div',{class:'cdw-grid'},field(t('流量统计方向'),controls.quota_direction),field(t('月度免计额度（MiB）'),controls.quota_month_free_mb),field(t('月度上限（MiB，0 不限）'),controls.quota_month_cap_mb)),
+			toggleRow(controls.flush_conntrack_on_switch,t('切换时按出口选择性清理旧连接')),
+			toggleRow(controls.dns_failover,t('启用双线 DNS 容灾')),
+			el('div',{class:'cdw-grid'},field(t('连续失败后判定离线'),controls.down_threshold),field(t('连续成功后判定恢复'),controls.up_threshold),field(t('状态最短保持（秒）'),controls.min_hold_sec)),
+			field(t('校园网认证及校内放行网段（逗号分隔）'),controls.campus_allow_nets),
+			el('details',{class:'cdw-inline-help'},el('summary',{},t('查看切换保护说明'),el('span',{class:'cdw-chevron','aria-hidden':'true'},'⌄')),
+				el('p',{},t('默认只统计下行。切换或链路离线时只清理对应 mwan3 出口标记或源地址的连接，缺少 conntrack 工具会保留连接并在状态中提示。默认连续失败 3 次才下线、连续成功 2 次才恢复，Portal 会立即触发认证。Fake-IP、DNS 和固定线路下的校园网地址会跟随可用出口。F50 USB 网卡改名时会先自动重新绑定，无法确认身份时只隔离 F50 单侧，校园网仍可用。')))));
 		box.appendChild(block(t('线路接口'), el('p',{class:'cdw-section-intro'},t('这里选择两条上联接口，请使用 WAN 或 USB 上联，不要选择 LAN。')),
 			el('div',{class:'cdw-grid'},field(lineText(t('线路 A IPv4 接口'), lineNames),mkIf('campus_iface',lineText(t('选择线路 A 接口'), lineNames))),
 				field(lineText(t('线路 B IPv4 接口'), lineNames),mkIf('f50_iface',t('选择 USB 上联接口'))),

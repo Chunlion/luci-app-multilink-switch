@@ -211,9 +211,9 @@ class WatchdogCharacterization(test_core.Core):
 
         guard = (self.t / "nft").read_text()
         self.assertIn("cdw_quarantine", guard)
-        self.assertIn("policy drop", guard)
+        self.assertIn("policy accept", guard)
+        self.assertIn('oifname "eth9" counter drop', guard)
         self.assertNotIn("eth1", guard)
-        self.assertNotIn("eth9", guard)
         self.assertTrue((self.t / "run/identity_fault").exists())
         self.assertTrue((self.t / "run/quarantine").exists())
         self.assertNotIn("auth check campus", (self.t / "log").read_text())
@@ -244,7 +244,7 @@ class WatchdogCharacterization(test_core.Core):
         self.cli("apply")
         self.replace_uci_f50_device("eth9")
         self.run_steady_monitor_once()
-        self.assertIn("已隔离", self.cli("status").stdout)
+        self.assertIn("单侧隔离", self.cli("status").stdout)
 
         # Simulate an external rewrite after the marker was published. The
         # marker must not make status claim isolation when ownership is gone.
@@ -258,7 +258,7 @@ class WatchdogCharacterization(test_core.Core):
         self.cli("apply")
         self.replace_uci_f50_device("eth9")
         self.run_steady_monitor_once()
-        self.assertIn("已隔离", self.cli("status").stdout)
+        self.assertIn("单侧隔离", self.cli("status").stdout)
 
         (self.t / "nft").unlink()
         status = self.cli("status").stdout

@@ -46,8 +46,8 @@ class WatchdogInvariantContracts(WatchdogCharacterization):
         self.assertFalse((self.t / "running").exists())
         self.assertEqual((self.t / "nft").read_text(), "")
 
-    def test_usb_identity_change_must_fail_closed_without_stale_guard(self):
-        """A new USB l3_device must quarantine until an explicit re-apply."""
+    def test_usb_identity_change_must_isolate_only_f50_without_stale_guard(self):
+        """An unrecognised USB l3_device isolates only the F50 egress."""
         self.change(mode4="campus")
         self.cli("apply")
         self.replace_uci_f50_device("eth9")
@@ -56,8 +56,8 @@ class WatchdogInvariantContracts(WatchdogCharacterization):
 
         guard = (self.t / "nft").read_text() if (self.t / "nft").exists() else ""
         self.assertNotIn("eth1", guard)
-        self.assertNotIn("eth9", guard)
-        self.assertIn("policy drop", guard)
+        self.assertIn('oifname "eth9" counter drop', guard)
+        self.assertIn("policy accept", guard)
         self.assertTrue((self.t / "run/identity_fault").exists())
         self.assertTrue((self.t / "run/quarantine").exists())
         self.assertIn("配置、接口或保护规则有变", (self.t / "run/auth").read_text())

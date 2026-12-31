@@ -123,7 +123,7 @@ class StatusReadSafetyContracts(unittest.TestCase):
         status = _function_body(self.source, "status_json", "reconcile")
         self.assertIn("guard_owned", status)
         self.assertRegex(status, r"grep[^\n]*cdw_quarantine[^\n]*\$RUN/guard\.live")
-        self.assertRegex(status, r"grep[^\n]*policy drop[^\n]*\$RUN/guard\.live")
+        self.assertRegex(status, r"grep[^\n]*policy accept[^\n]*\$RUN/guard\.live")
         quarantine_proven = re.search(
             r"regular_artifact[^\n]*\$RUN/quarantine", status
         ) or _status_has_artifact_proof(self.source)
