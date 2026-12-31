@@ -245,6 +245,25 @@ if (t('unknown') !== 'unknown') process.exit(3);
         self.assertIn("option campus_name '校园网'", config)
         self.assertIn("option f50_name 'F50'", config)
 
+    def test_legacy_config_boolean_and_quiet_defaults_fall_back_safely(self):
+        rpc = APP.read_text()
+        view = VIEW.read_text()
+        config = CONFIG.read_text()
+        common = (PROJ / 'root/usr/lib/campus-dualwan/common.sh').read_text()
+        self.assertIn("let val=o[k] ?? defaults[k] ?? '';", rpc)
+        for token in ("dns_failover:'0'", "campus_quiet_hours:'0'", "quiet_days:'0-4'",
+                      "quiet_start:'23:00'", "quiet_end:'06:00'", "dual_stack_link:'1'"):
+            self.assertIn(token, rpc)
+        self.assertIn("k=='dns_failover' || k=='campus_quiet_hours'", rpc)
+        self.assertIn("k=='quota_auto_switch' || k=='flush_conntrack_on_switch' || k=='dual_stack_link'", rpc)
+        self.assertIn("c.dns_failover === true", view)
+        self.assertIn("c.campus_quiet_hours === true", view)
+        self.assertIn("c.dual_stack_link !== false", view)
+        self.assertIn("option dns_failover '0'", config)
+        self.assertIn('qmonth_free=0', common)
+        self.assertIn('qmonth_cap=0', common)
+        self.assertIn('dns_failover=0', common)
+
     def test_device_rule_contract(self):
         view = VIEW.read_text()
         for token in ('getDevices', 'device_rules', 'cdw-device-settings', 'cdw-device-rule-list',

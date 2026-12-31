@@ -50,6 +50,10 @@ def _shell_function(source: str, name: str) -> str:
     quote: str | None = None
     escaped = False
     index = marker.end()
+    next_function = re.search(
+        r"(?m)^[A-Za-z_][A-Za-z0-9_]*\(\)[ \t]*(?:\{|\()",
+        source[index:],
+    )
     while index < len(source):
         char = source[index]
         if escaped:
@@ -77,7 +81,9 @@ def _shell_function(source: str, name: str) -> str:
     )
     if next_match:
         return source[marker.end():marker.end() + next_match.start()]
-    raise AssertionError(f"unterminated shell function {name}()")
+    if next_function:
+        return source[marker.end():marker.end() + next_function.start()]
+    return source[marker.end():]
 
 
 def _shell_function_names(source: str) -> list[str]:

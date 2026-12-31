@@ -27,6 +27,16 @@ class DnsConntrackContracts(FeatureContractsBase):
         self.assertIn('curl -q --noproxy', body)
         self.assertIn('--interface "if!$device"', body)
 
+    def test_probe_worker_isolates_curl_and_result_temporaries(self):
+        source = source_text()
+        body = source[source.index('probe_worker() {'):source.index('probe_field() {')]
+        self.assertIn('curl_file=${file}.curl', body)
+        self.assertIn('result_file=${file}.tmp', body)
+        self.assertIn('safe_remove_all "$curl_file" "$result_file"', body)
+        self.assertIn('PROBE_TMP_FILE=$curl_file', body)
+        self.assertIn('private_write "$result_file" && safe_replace "$result_file" "$file"', body)
+        self.assertIn('safe_remove "$curl_file"', body)
+
 
 class DnsConntrackRuntime(FeatureRuntimeBase):
     def test_fake_ip_has_campus_fallback_and_portal_exception_in_f50_mode(self):

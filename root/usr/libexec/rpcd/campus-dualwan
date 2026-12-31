@@ -342,9 +342,9 @@ function get() {
 	if (!privateConfig()) return fail('请确认插件配置属于 root，且仅 root 可读写。');
 	let u=cursor(), o=u.get_all(CFG,'main');
 	if (!o) return fail('缺少线路 A 插件的配置文件。');
-	let defaults={quota_direction:'rx',quota_month_free_mb:'204800',quota_month_cap_mb:'409600',
+	let defaults={quota_direction:'rx',quota_month_free_mb:'0',quota_month_cap_mb:'0',
 		flush_conntrack_on_switch:'1',down_threshold:'3',up_threshold:'2',min_hold_sec:'60',
-		dns_failover:'1',campus_allow_nets:'172.18.3.3/32',campus_quiet_hours:'0',quiet_days:'0-4',
+		dns_failover:'0',campus_allow_nets:'172.18.3.3/32',campus_quiet_hours:'0',quiet_days:'0-4',
 		quiet_start:'23:00',quiet_end:'06:00',dual_stack_link:'1'};
 	let v={};
 	for (let k in fields) {
@@ -354,8 +354,8 @@ function get() {
 		else if (k=='interval' || k=='campus_weight' || k=='f50_weight' ||
 		         k=='quota_month_free_mb' || k=='quota_month_cap_mb' ||
 		         k=='down_threshold' || k=='up_threshold' || k=='min_hold_sec') v[k]=int(val);
-		else if (k=='quota_auto_switch' || k=='flush_conntrack_on_switch' || k=='dns_failover' ||
-		         k=='campus_quiet_hours' || k=='dual_stack_link') v[k]=(val==='' || val=='1');
+		else if (k=='dns_failover' || k=='campus_quiet_hours') v[k]=(val=='1');
+		else if (k=='quota_auto_switch' || k=='flush_conntrack_on_switch' || k=='dual_stack_link') v[k]=(val==='' || val=='1');
 		else if (k=='device_rules') v[k]=deviceRuleList(val);
 		else v[k]=val;
 	}

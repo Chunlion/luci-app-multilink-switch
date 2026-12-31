@@ -106,7 +106,7 @@ run_artifacts_safe() {
         [ -e "$path" ] || [ -L "$path" ] || continue
         entry=${path##*/}
         case "$entry" in
-            controller.lock|probe.lock|detail.tmp|detail|guard.rollback|guard.live.rollback|guard.restore|guard.new|guard.live.new|guard.probe|guard|guard.live|batch|old.guard|before|candidate|transition|active.guard|empty|renew.guard|rebind.guard|dns.original|dns.original.tmp|quarantine.guard.new|quarantine.batch|identity_fault.tmp|identity_fault|quarantine.tmp|quarantine|auth.tmp|auth|auth_time|backoff|retry|health_retry|login|recheck|quota.tmp|quota|health.tmp|health|f50_health.tmp|f50_health|rebind_until|f50_recover|probe.campus4|probe.campus6|probe.f504|probe.f506) ;;
+            controller.lock|probe.lock|detail.tmp|detail|guard.rollback|guard.live.rollback|guard.restore|guard.new|guard.live.new|guard.probe|guard|guard.live|batch|old.guard|before|candidate|transition|active.guard|empty|renew.guard|rebind.guard|dns.original|dns.original.tmp|quarantine.guard.new|quarantine.batch|identity_fault.tmp|identity_fault|quarantine.tmp|quarantine|auth.tmp|auth|auth_time|backoff|retry|health_retry|login|recheck|quiet_active|quota.tmp|quota|health.tmp|health|f50_health.tmp|f50_health|rebind_until|f50_recover|probe.exit.tmp|probe.campus4|probe.campus6|probe.f504|probe.f506|probe.campus4.curl|probe.campus6.curl|probe.f504.curl|probe.f506.curl|probe.campus4.tmp|probe.campus6.tmp|probe.f504.tmp|probe.f506.tmp) ;;
             *) return 1;;
         esac
         regular_artifact "$path" || return 1
@@ -212,10 +212,10 @@ options() {
     # keep their existing values.
     [ -n "$qcm" ] || qcm=0; [ -n "$qfm" ] || qfm=0; [ -n "$quota_auto" ] || quota_auto=1
     [ -n "$quota_direction" ] || quota_direction=rx
-    [ -n "$qmonth_free" ] || qmonth_free=204800; [ -n "$qmonth_cap" ] || qmonth_cap=409600
+    [ -n "$qmonth_free" ] || qmonth_free=0; [ -n "$qmonth_cap" ] || qmonth_cap=0
     [ -n "$flush_conntrack" ] || flush_conntrack=1; [ -n "$down_threshold" ] || down_threshold=3
     [ -n "$up_threshold" ] || up_threshold=2; [ -n "$min_hold_sec" ] || min_hold_sec=60
-    [ -n "$dns_failover" ] || dns_failover=1
+    [ -n "$dns_failover" ] || dns_failover=0
     if ! uci -q get campus_dualwan.main.campus_allow_nets >/dev/null 2>&1; then
         campus_allow_nets=172.18.3.3/32
     fi

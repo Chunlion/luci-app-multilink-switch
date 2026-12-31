@@ -439,10 +439,10 @@ return view.extend({
 		controls.f50_quota_mb = input('f50_quota_mb','number', c.f50_quota_mb || 0, {min:'0',max:'1048576',step:'1'});
 		controls.quota_auto_switch = input('quota_auto_switch','checkbox', c.quota_auto_switch !== false);
 		controls.quota_direction = sel('quota_direction',[['rx',t('仅统计下行（RX）')],['rxtx',t('收发合计（RX+TX）')]],c.quota_direction || 'rx');
-		controls.quota_month_free_mb = input('quota_month_free_mb','number', c.quota_month_free_mb ?? 204800, {min:'0',max:'1048576',step:'1'});
-		controls.quota_month_cap_mb = input('quota_month_cap_mb','number', c.quota_month_cap_mb ?? 409600, {min:'0',max:'1048576',step:'1'});
+		controls.quota_month_free_mb = input('quota_month_free_mb','number', c.quota_month_free_mb ?? 0, {min:'0',max:'1048576',step:'1'});
+		controls.quota_month_cap_mb = input('quota_month_cap_mb','number', c.quota_month_cap_mb ?? 0, {min:'0',max:'1048576',step:'1'});
 		controls.flush_conntrack_on_switch = input('flush_conntrack_on_switch','checkbox', c.flush_conntrack_on_switch !== false);
-		controls.dns_failover = input('dns_failover','checkbox', c.dns_failover !== false);
+		controls.dns_failover = input('dns_failover','checkbox', c.dns_failover === true);
 		controls.down_threshold = input('down_threshold','number', c.down_threshold || 3, {min:'1',max:'10',step:'1'});
 		controls.up_threshold = input('up_threshold','number', c.up_threshold || 2, {min:'1',max:'10',step:'1'});
 		controls.min_hold_sec = input('min_hold_sec','number', c.min_hold_sec ?? 60, {min:'0',max:'86400',step:'1'});

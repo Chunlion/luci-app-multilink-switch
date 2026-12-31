@@ -1,5 +1,7 @@
 """Regression coverage for the campus/F50 failover additions."""
+import os
 import shlex
+import subprocess
 import unittest
 
 import test_core
@@ -8,6 +10,7 @@ import test_core
 SCRIPT = test_core.ROOT / 'root/usr/libexec/campus-dualwan'
 LIBDIR = test_core.ROOT / 'root/usr/lib/campus-dualwan'
 AUTH = test_core.ROOT / 'root/usr/libexec/campus-dualwan-auth'
+NETWORK = LIBDIR / 'network.sh'
 
 
 def source_text():
@@ -60,6 +63,56 @@ class FeatureContracts(FeatureContractsBase):
                       '[ "$fresh" != 1 ]', '[ "$fresh" = 1 ]', 'reconcile_failures', 'reconcile_delay=5',
                       'reconcile_delay=10', 'reconcile_delay=15'):
             self.assertIn(token, source)
+
+    def test_quiet_hours_uses_posix_cross_midnight_comparison(self):
+        source = source_text()
+        body = source[source.index('quiet_hours_active() {'):source.index('guarded_login_inner() {')]
+        self.assertNotIn('[[', body)
+        self.assertIn('quiet_clock_minutes "$start"', body)
+        self.assertIn('[ "$start_min" -lt "$end_min" ]', body)
+        self.assertIn('[ "$start_min" -gt "$end_min" ]', body)
+        self.assertIn('previous_day=$(((day + 6) % 7))', body)
+
+    def test_quiet_hours_runtime_handles_cross_midnight_weekdays(self):
+        script = r'''date() {
+    case "$1" in
+        +%w) printf '%s\n' "$CDW_TEST_DAY" ;;
+        +%H:%M) printf '%s\n' "$CDW_TEST_CLOCK" ;;
+    esac
+}
+. "$1"
+campus_quiet_hours=1
+quiet_days=0-4
+quiet_start=23:00
+quiet_end=06:00
+quiet_hours_active
+'''
+        cases = (('5', '01:00', 0), ('0', '01:00', 1), ('0', '23:30', 0))
+        for day, clock, expected in cases:
+            with self.subTest(day=day, clock=clock):
+                env = os.environ.copy()
+                env.update(CDW_TEST_DAY=day, CDW_TEST_CLOCK=clock)
+                env.pop('QUOTA_TIME_UNTRUSTED', None)
+                result = subprocess.run(
+                    ['/bin/sh', '-c', script, 'quiet-hours', str(NETWORK)],
+                    env=env, text=True, capture_output=True, check=False,
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertNotIn('redirection', result.stderr.lower())
+
+    def test_run_artifact_whitelist_and_quiet_watch_contract(self):
+        source = source_text()
+        inventory = source[source.index('run_artifacts_safe() {'):source.index('rpc_guard_prepare() {')]
+        for marker in ('quiet_active', 'probe.exit.tmp', 'probe.campus4.curl', 'probe.campus6.curl',
+                       'probe.f504.curl', 'probe.f506.curl', 'probe.campus4.tmp', 'probe.campus6.tmp',
+                       'probe.f504.tmp', 'probe.f506.tmp'):
+            self.assertIn(marker, inventory)
+        self.assertIn('*) return 1;;', inventory)
+        watch = source[source.index('watch_f50_health() {'):source.index('dns_failover_remove() {')]
+        self.assertIn('[ "$previous" != "$current" ]', watch)
+        self.assertIn('dns_failover_apply', watch)
+        tick = source[source.index('tick_inner() {'):source.index('tick() {')]
+        self.assertLess(tick.index('watch_f50_health'), tick.index('if [ "$quiet_state" = 1 ]'))
 
 
 class FeatureRuntime(FeatureRuntimeBase):

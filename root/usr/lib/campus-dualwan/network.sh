@@ -190,27 +190,53 @@ quiet_day_matches() {
             *-*)
                 first=${token%-*}; last=${token#*-}
                 case "$first:$last" in *[!0-9:]*|'') continue;; esac
-                [ "$day" -ge "$first" ] 2>/dev/null && [ "$day" -le "$last" ] 2>/dev/null && return 0
+                [ "$first" -le 6 ] 2>/dev/null && [ "$last" -le 6 ] 2>/dev/null &&
+                    [ "$day" -ge "$first" ] 2>/dev/null && [ "$day" -le "$last" ] 2>/dev/null && return 0
                 ;;
-            *) [ "$token" = "$day" ] && return 0;;
+            *) case "$token" in ''|*[!0-9]*) continue;; esac
+               [ "$token" -le 6 ] 2>/dev/null && [ "$token" = "$day" ] && return 0;;
         esac
     done
     return 1
 }
 
+quiet_clock_minutes() {
+    local value=$1 hour minute
+    case "$value" in
+        [0-9][0-9]:[0-9][0-9]) ;;
+        *) return 1;;
+    esac
+    hour=${value%:*}; minute=${value#*:}
+    hour=${hour#0}; minute=${minute#0}
+    [ -n "$hour" ] || hour=0
+    [ -n "$minute" ] || minute=0
+    [ "$hour" -le 23 ] 2>/dev/null && [ "$minute" -le 59 ] 2>/dev/null || return 1
+    printf '%s\n' $((hour * 60 + minute))
+}
+
 quiet_hours_active() {
     local enabled=${campus_quiet_hours:-0} days=${quiet_days:-0-4}
     local start=${quiet_start:-23:00} end=${quiet_end:-06:00}
-    local day clock
+    local day clock start_min end_min now_min previous_day
     [ "$enabled" = 1 ] || return 1
     [ "${QUOTA_TIME_UNTRUSTED:-${q_time_untrusted:-0}}" != 1 ] || return 1
     day=$(date '+%w' 2>/dev/null); clock=$(date '+%H:%M' 2>/dev/null)
-    case "$day:$clock:$start:$end" in *[!0-9:-]*) return 1;; esac
-    quiet_day_matches "$day" || return 1
-    if [ "$start" < "$end" ]; then
-        [ "$clock" >= "$start" ] && [ "$clock" < "$end" ]
-    elif [ "$start" > "$end" ]; then
-        [ "$clock" >= "$start" ] || [ "$clock" < "$end" ]
+    case "$day" in 0|1|2|3|4|5|6) ;; *) return 1;; esac
+    start_min=$(quiet_clock_minutes "$start") || return 1
+    end_min=$(quiet_clock_minutes "$end") || return 1
+    now_min=$(quiet_clock_minutes "$clock") || return 1
+    if [ "$start_min" -lt "$end_min" ]; then
+        quiet_day_matches "$day" || return 1
+        [ "$now_min" -ge "$start_min" ] && [ "$now_min" -lt "$end_min" ]
+    elif [ "$start_min" -gt "$end_min" ]; then
+        if [ "$now_min" -ge "$start_min" ]; then
+            quiet_day_matches "$day"
+        elif [ "$now_min" -lt "$end_min" ]; then
+            previous_day=$(((day + 6) % 7))
+            quiet_day_matches "$previous_day"
+        else
+            return 1
+        fi
     else
         return 1
     fi
@@ -354,6 +380,7 @@ tick_inner() {
         quota_ok=0
         note '流量限额状态无法保存，暂不执行限额切换'
     fi
+    watch_f50_health
     quiet_state=0
     quiet_hours_active && quiet_state=1
     quiet_previous=$(cat "$RUN/quiet_active" 2>/dev/null)
@@ -370,7 +397,6 @@ tick_inner() {
         safe_remove_all "$RUN/quiet_active" "$RUN/retry" "$RUN/backoff" "$RUN/health_retry"
         : | private_write "$RUN/recheck" || return 1
     fi
-    watch_f50_health
     if [ "$quota_ok" = 1 ] && { [ "$QUOTA_CHANGED" = 1 ] || [ "$q_pending_switch" = 1 ]; }; then
         if [ "$quota_auto" = 1 ]; then
             q_pending_switch=1

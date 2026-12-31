@@ -142,9 +142,11 @@ probe_one() {
 }
 
 probe_worker() {
-    local role=$1 family=$2 iface=$3 target=$4 file
+    local role=$1 family=$2 iface=$3 target=$4 file curl_file result_file
     case "$role:$family" in campus:4) file=$RUN/probe.campus4;; campus:6) file=$RUN/probe.campus6;; f50:4) file=$RUN/probe.f504;; f50:6) file=$RUN/probe.f506;; *) return 1;; esac
-    PROBE_TMP_FILE=$file
+    curl_file=${file}.curl; result_file=${file}.tmp
+    safe_remove_all "$curl_file" "$result_file" || return 1
+    PROBE_TMP_FILE=$curl_file
     probe_one "$family" "$iface" "$target"
     {
         printf 'status=%s\n' "$PROBE_STATUS"
@@ -153,7 +155,9 @@ probe_worker() {
         printf 'detail=%s\n' "$PROBE_DETAIL"
         printf 'latency=%s\n' "$PROBE_LATENCY"
         printf 'exit_ip=%s\n' "$PROBE_EXIT_IP"
-    } | private_write "$file"
+    } | private_write "$result_file" && safe_replace "$result_file" "$file"
+    safe_remove "$curl_file" 2>/dev/null || :
+    safe_remove "$result_file" 2>/dev/null || :
 }
 
 probe_field() { sed -n "s/^$1=//p" "$2" 2>/dev/null | head -n 1; }
