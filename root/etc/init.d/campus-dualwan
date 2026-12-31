@@ -21,6 +21,10 @@ start_service() {
     procd_set_param respawn 3600 10 5
     procd_close_instance
 }
-# Preserve managed configuration on normal power-off; boot rechecks interfaces.
-shutdown() { return 0; }
+# Preserve the latest traffic counters on normal power-off. This only samples
+# and saves quota state, leaving mwan3 and forwarding ownership untouched.
+shutdown() {
+	/usr/libexec/campus-dualwan quota-save >/dev/null 2>&1 ||
+		logger -t campus-dualwan 'quota state was not saved during shutdown' 2>/dev/null || :
+}
 stop_service() { /usr/libexec/campus-dualwan stop; }

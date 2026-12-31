@@ -17,8 +17,8 @@ CFG = "etc/config/campus_dualwan"
 
 def package_versions():
     text = MAKEFILE.read_text()
-    version = re.search(r"(?m)^PKG_VERSION:=([^\r\n]+)$", text)
-    release = re.search(r"(?m)^PKG_RELEASE:=([^\r\n]+)$", text)
+    version = re.search(r"(?m)^PKG_VERSION:=([^\n]+)$", text)
+    release = re.search(r"(?m)^PKG_RELEASE:=([^\n]+)$", text)
     assert version and release, "Makefile package version/release is missing"
     version = version.group(1).strip()
     release = release.group(1).strip()
@@ -28,8 +28,14 @@ def package_versions():
 def check(files, modes, conffiles, deps):
     expected = {p.relative_to(ROOT).as_posix(): p for p in ROOT.rglob("*") if p.is_file()}
     assert len(expected) >= 6, "incomplete source tree"
+    text_sources = [MAKEFILE, *((ROOT.parent / "scripts").rglob("*"))]
+    for path in text_sources:
+        if path.is_file():
+            assert b"\r" not in path.read_bytes(), f"CRLF is not allowed: {path.relative_to(ROOT.parent)}"
     for path, obj in expected.items():
         assert not obj.is_symlink(), path
+        if path.startswith(("etc/", "usr/", "www/", "scripts/")):
+            assert b"\r" not in obj.read_bytes(), f"CRLF is not allowed: {path}"
         if path.startswith(("etc/init.d/", "usr/libexec/")):
             assert obj.stat().st_mode & 0o111, f"source not executable: {path}"
         assert files[path] == obj.read_bytes(), path
@@ -39,7 +45,7 @@ def check(files, modes, conffiles, deps):
     assert not unexpected, unexpected
     assert ("/" + CFG) in conffiles.splitlines(), conffiles
     assert b"option enabled '0'" in files[CFG], "enabled by default"
-    for _field, value in re.findall(rb"(?m)^\s*option[ \t]+(username|password)[ \t]+([^\r\n]+)", files[CFG]):
+    for _field, value in re.findall(rb"(?m)^\s*option[ \t]+(username|password)[ \t]+([^\n]+)", files[CFG]):
         assert value.strip() in (b"''", b'""'), "nonempty credential in package"
     # Runtime prerequisites are intentionally not built as SDK target packages.
     required = re.search(r"^  DEPENDS:=(.*)$", (ROOT.parent / "Makefile").read_text(), re.M)[1].split()

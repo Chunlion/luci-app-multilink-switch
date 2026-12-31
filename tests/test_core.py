@@ -307,6 +307,7 @@ class Core(unittest.TestCase):
         self.cli('apply'); (self.t/'check_rc').write_text('10'); (self.t/'login_rc').write_text('14'); self.cli('tick')
         self.assertEqual((self.t/'run/backoff').read_text(), '30\n')
     def test_healthy_network_no_login_and_campus_online(self):
+        self.change(min_hold_sec='0')
         self.cli('apply'); (self.t/'check_rc').write_text('0'); (self.t/'mwrun/iface_state/campus').write_text('offline')
         self.cli('tick'); self.assertNotIn('auth login',(self.t/'log').read_text())
         self.cli('tick'); self.assertEqual((self.t/'hooks').read_text().strip(),'connected campus')

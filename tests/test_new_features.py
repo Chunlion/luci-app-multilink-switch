@@ -12,8 +12,8 @@ AUTH = test_core.ROOT / 'root/usr/libexec/campus-dualwan-auth'
 class FeatureContracts(unittest.TestCase):
     def test_selective_conntrack_and_no_global_flush(self):
         source = SCRIPT.read_text()
-        self.assertIn('conntrack -D -m mark --mark', source)
-        self.assertIn('conntrack -D -s "$ip"', source)
+        self.assertIn('conntrack -D -f "ipv$family" --mark', source)
+        self.assertNotIn('conntrack -D -s "$ip"', source)
         self.assertNotIn('conntrack -F', source)
         self.assertIn('flush_conntrack_on_switch', source)
 
@@ -26,7 +26,7 @@ class FeatureContracts(unittest.TestCase):
 
     def test_fake_ip_dns_and_portal_fallback_contract(self):
         source = SCRIPT.read_text()
-        for token in ('198.18.0.0/16', '2001:2::/64', 'cdw_fake_campus', 'campus_exception',
+        for token in ('198.18.0.0/16', '2001:2::/64', 'cdw_fcamp%s', 'last_resort \'unreachable\'', 'campus_exception',
                       'DNS_FRAGMENT', 'dns_failover_apply', 'dns_failover_remove'):
             self.assertIn(token, source)
 
@@ -68,16 +68,42 @@ class FeatureRuntime(test_core.Core):
         self.cli('apply')
         rendered = self.stock.read_text()
         self.assertIn("list use_member 'c4_f50'", rendered)
-        self.assertIn("list use_member 'cdw_fake_campus4'", rendered)
+        fake = rendered[rendered.index("config policy 'cdw_fake4'"):rendered.index("config rule 'cdw_fake_r4'")]
+        self.assertIn("list use_member 'cdw_fcamp4'", fake)
+        self.assertIn("config member 'cdw_fcamp4'", rendered)
+        self.assertIn("option last_resort 'unreachable'", fake)
         self.assertIn("dest_ip '172.18.3.3/32'", rendered)
+
+    def test_fake_ip_drops_exhausted_f50_member_and_keeps_campus_fallback(self):
+        self.change(mode4='f50', f50_quota_mb='1')
+        self.write_stats(0, 0)
+        self.cli('apply')
+        self.write_stats(1048577, 0)
+        self.cli('tick')
+        rendered = self.stock.read_text()
+        fake = rendered[rendered.index("config policy 'cdw_fake4'"):rendered.index("config rule 'cdw_fake_r4'")]
+        self.assertNotIn("list use_member 'c4_f50'", fake)
+        self.assertIn("list use_member 'cdw_fcamp4'", fake)
 
     def test_conntrack_switch_uses_marks_only(self):
         self.cli('apply')
         self.change(mode4='f50')
         self.cli('apply')
         calls = (self.t / 'conntrack').read_text()
-        self.assertIn('-D -m mark --mark', calls)
+        self.assertIn('-D -f ipv4 --mark', calls)
         self.assertNotIn(' -F', calls)
+
+    def test_conntrack_switch_cleans_ipv4_and_ipv6_marks(self):
+        (self.t/'masq6').write_text('1')
+        self.change(mode6='balance')
+        self.cli('apply')
+        (self.t/'conntrack').write_text('')
+        self.change(mode4='f50', mode6='campus')
+        self.cli('apply')
+        calls = (self.t / 'conntrack').read_text()
+        self.assertIn('-D -f ipv4 --mark', calls)
+        self.assertIn('-D -f ipv6 --mark', calls)
+        self.assertNotIn(' -s ', calls)
 
     def test_missing_conntrack_is_a_status_hint(self):
         self.cli('apply')
@@ -86,16 +112,49 @@ class FeatureRuntime(test_core.Core):
         self.cli('apply')
         self.assertIn('未安装 conntrack', (self.t / 'run/detail').read_text())
 
-    def test_dns_failover_fragment_round_trips_original_content(self):
+    def test_dns_failover_default_leaves_user_fragment_untouched(self):
         fragment = self.enable_dns_fixture()
         fragment.write_text('server=192.0.2.53\n')
         self.cli('apply')
+        self.assertEqual(fragment.read_text(), 'server=192.0.2.53\n')
+        self.assertNotIn('# Managed by campus-dualwan.', fragment.read_text())
+        self.change(dns_failover='1')
+        (self.t/'mwrun/iface_state/f50').write_text('offline')
+        self.cli('apply')
+        self.assertEqual(fragment.read_text(), 'server=192.0.2.53\n')
+
+    def test_dns_failover_only_writes_when_f50_gateway_is_offline_and_restores(self):
+        fragment = self.enable_dns_fixture()
+        (self.bin / 'ping').symlink_to(self.bin / 'mock')
+        self.change(dns_failover='1')
+        (self.t/'mwrun/iface_state/f50').write_text('offline')
+        self.cli('apply')
         self.assertIn('# Managed by campus-dualwan.', fragment.read_text())
-        self.assertTrue((self.t / 'run/dns.original').exists())
-        self.change(dns_failover='0')
+        self.assertEqual(fragment.stat().st_mode & 0o777, 0o644)
+        reloads = (self.t/'log').read_text().count('dnsmasq')
+        self.cli('apply')
+        self.assertEqual((self.t/'log').read_text().count('dnsmasq'), reloads)
+        (self.t/'run/dns.original').write_text('server=192.0.2.53\n')
+        (self.t/'mwrun/iface_state/f50').write_text('online')
         self.cli('apply')
         self.assertEqual(fragment.read_text(), 'server=192.0.2.53\n')
         self.assertFalse((self.t / 'run/dns.original').exists())
+
+    def test_default_quotas_match_campus_policy(self):
+        config = (test_core.ROOT / 'root/etc/config/campus_dualwan').read_text()
+        expected = {'campus_quota_mb':'30720', 'f50_quota_mb':'30720',
+                    'quota_month_free_mb':'204800', 'quota_month_cap_mb':'409600'}
+        for field, value in expected.items():
+            self.assertRegex(config, rf"option {field} '{value}'")
+
+    def test_mwan3_generated_names_are_unique_and_short(self):
+        self.cli('apply')
+        names = []
+        for line in self.stock.read_text().splitlines():
+            if line.startswith('config ') and len(line.split("'")[1]) > 0:
+                names.append(line.split("'")[1])
+        self.assertEqual(len(names), len(set(names)))
+        self.assertTrue(all(len(name) <= 15 for name in names))
 
     def test_rx_only_quota_and_monthly_state(self):
         self.write_stats(100, 9000)
@@ -130,17 +189,13 @@ class FeatureRuntime(test_core.Core):
         (self.t / 'mwrun/iface_state/campus').write_text('offline')
         (self.t / 'check_rc').write_text('0')
         self.cli('tick'); self.cli('tick')
+        self.assertFalse((self.t / 'hooks').exists())
         (self.t / 'mwrun/iface_state/campus').write_text('online')
         (self.t / 'check_rc').write_text('10')
         (self.t / 'login_rc').write_text('12')
         self.cli('tick')
-        hooks = (self.t / 'hooks').read_text().splitlines()
-        self.assertEqual(hooks.count('connected campus'), 1)
-        (self.t / 'mwrun/iface_state/campus').write_text('offline')
-        (self.t / 'check_rc').write_text('0')
-        self.cli('tick'); self.cli('tick')
-        hooks = (self.t / 'hooks').read_text().splitlines()
-        self.assertEqual(hooks.count('connected campus'), 1)
+        hooks = (self.t / 'hooks').read_text().splitlines() if (self.t / 'hooks').exists() else []
+        self.assertNotIn('connected campus', hooks)
 
     def test_usb0_reenumeration_rebinds_without_lan_quarantine(self):
         self.change(mode4='campus')

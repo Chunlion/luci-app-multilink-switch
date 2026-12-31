@@ -10,7 +10,7 @@ const getConfig = api('get'), getStatus = api('status'), getProbe = api('probe')
 const applyConfig = api('apply', ['config', 'password_action', 'password', 'revision']), login = api('login');
 const STATUS_TIMEOUT_MS = 8000, PROBE_TIMEOUT_MS = 30000, ACTION_TIMEOUT_MS = 15000,
 	VERIFY_RETRY_MS = 2000, VERIFY_RETRIES = 3, PROBE_REFRESH_MS = 15 * 60 * 1000;
-const VIEW_ASSET_VERSION = '0.1.0-r23';
+const VIEW_ASSET_VERSION = '0.1.0-r24';
 const DEFAULT_LINE_NAMES = {campus:'校园网', f50:'F50'};
 let activeCleanup = null;
 function withTimeout(promise, timeoutMs) {
@@ -99,8 +99,8 @@ return view.extend({
 		const c = ro ? {} : Object.assign({campus_name:DEFAULT_LINE_NAMES.campus, f50_name:DEFAULT_LINE_NAMES.f50, device_rules:[]}, loaded.config);
 		const lineNames = {campus:c.campus_name || DEFAULT_LINE_NAMES.campus, f50:c.f50_name || DEFAULT_LINE_NAMES.f50};
 		const names = ro ? [] : loaded.interfaces.filter(s => typeof s === 'string');
-		const deviceData = data[2];
-		const deviceCatalog = !ro && deviceData && Array.isArray(deviceData.devices) ? deviceData.devices.filter(d => d && isMac(d.mac) && typeof d.ip === 'string' && typeof d.name === 'string') : [];
+		let deviceData = data[2];
+		let deviceCatalog = !ro && deviceData && Array.isArray(deviceData.devices) ? deviceData.devices.filter(d => d && isMac(d.mac) && typeof d.ip === 'string' && typeof d.name === 'string') : [];
 		const savedDeviceRules = !ro && Array.isArray(c.device_rules) ? c.device_rules.filter(r => r && (isMac(r.mac) || typeof r.ip === 'string') && (r.line === 'campus' || r.line === 'f50')) : [];
 		const modes = [
 			['campus', lineText(t('仅使用线路 A'), lineNames)], ['f50', lineText(t('仅使用线路 B'), lineNames)],
@@ -446,7 +446,7 @@ return view.extend({
 		controls.down_threshold = input('down_threshold','number', c.down_threshold || 3, {min:'1',max:'10',step:'1'});
 		controls.up_threshold = input('up_threshold','number', c.up_threshold || 2, {min:'1',max:'10',step:'1'});
 		controls.min_hold_sec = input('min_hold_sec','number', c.min_hold_sec ?? 60, {min:'0',max:'86400',step:'1'});
-		controls.campus_allow_nets = input('campus_allow_nets','text', c.campus_allow_nets || '172.18.3.3/32', {maxlength:'512',autocomplete:'off'});
+		controls.campus_allow_nets = input('campus_allow_nets','text', c.campus_allow_nets ?? '172.18.3.3/32', {maxlength:'512',autocomplete:'off'});
 		const ratio = el('p',{class:'cdw-note cdw-ratio'});
 		const weights = el('div',{class:'cdw-grid'},
 			field(lineText(t('线路 A 权重'), lineNames), controls.campus_weight), field(lineText(t('线路 B 权重'), lineNames), controls.f50_weight));
@@ -469,14 +469,17 @@ return view.extend({
 			quotaSummary,
 			el('details',{class:'cdw-inline-help'},el('summary',{},t('查看限额说明'),el('span',{class:'cdw-chevron','aria-hidden':'true'},'⌄')),
 				el('p',{},t('限额按路由器本地日期统计每条线路的流量，默认只计下行。达到额度后只影响新连接，已有连接继续保持。要自动切换到另一条线路，请使用主备或均衡模式。')))));
-		box.appendChild(block(t('月度流量与切换保护'),
+		const protection = el('details',{class:'cdw-protection'},
+			el('summary',{},t('月度流量与切换保护'),el('span',{class:'cdw-chevron','aria-hidden':'true'},'⌄')),
 			el('div',{class:'cdw-grid'},field(t('流量统计方向'),controls.quota_direction),field(t('月度免计额度（MiB）'),controls.quota_month_free_mb),field(t('月度上限（MiB，0 不限）'),controls.quota_month_cap_mb)),
 			toggleRow(controls.flush_conntrack_on_switch,t('切换时按出口选择性清理旧连接')),
 			toggleRow(controls.dns_failover,t('启用双线 DNS 容灾')),
 			el('div',{class:'cdw-grid'},field(t('连续失败后判定离线'),controls.down_threshold),field(t('连续成功后判定恢复'),controls.up_threshold),field(t('状态最短保持（秒）'),controls.min_hold_sec)),
-			field(t('校园网认证及校内放行网段（逗号分隔）'),controls.campus_allow_nets),
+			field(t('校园网认证及校内放行网段（逗号分隔，可清空）'),controls.campus_allow_nets),
+			el('p',{class:'cdw-note'},t('固定线路 B 时，请确认这里包含上方的认证服务器地址；清空后不再额外放行校内网段，认证请求仍绑定线路 A。')),
 			el('details',{class:'cdw-inline-help'},el('summary',{},t('查看切换保护说明'),el('span',{class:'cdw-chevron','aria-hidden':'true'},'⌄')),
-				el('p',{},t('默认只统计下行。切换或链路离线时只清理对应 mwan3 出口标记或源地址的连接，缺少 conntrack 工具会保留连接并在状态中提示。默认连续失败 3 次才下线、连续成功 2 次才恢复，Portal 会立即触发认证。Fake-IP、DNS 和固定线路下的校园网地址会跟随可用出口。F50 USB 网卡改名时会先自动重新绑定，无法确认身份时只隔离 F50 单侧，校园网仍可用。')))));
+			el('p',{},t('默认只统计下行。切换或链路离线时只清理对应 mwan3 出口标记的连接，缺少 conntrack 工具会保留连接并在状态中提示。连续失败 3 次才下线、连续成功 2 次才恢复，Portal 会立即触发认证。Fake-IP 优先走 F50，F50 不可用或达到限额时回退到存活的校园网出口。清空校内网段后不再额外放行校内地址，认证请求仍由线路 A 单独绑定。F50 USB 网卡改名时会先自动重新绑定，无法确认身份时只隔离 F50 单侧。'))));
+		box.appendChild(protection);
 		box.appendChild(block(t('线路接口'), el('p',{class:'cdw-section-intro'},t('这里选择两条上联接口，请使用 WAN 或 USB 上联，不要选择 LAN。')),
 			el('div',{class:'cdw-grid'},field(lineText(t('线路 A IPv4 接口'), lineNames),mkIf('campus_iface',lineText(t('选择线路 A 接口'), lineNames))),
 				field(lineText(t('线路 B IPv4 接口'), lineNames),mkIf('f50_iface',t('选择 USB 上联接口'))),
@@ -490,20 +493,14 @@ return view.extend({
 			el('summary',{},t('线路显示名称'),el('span',{class:'cdw-chevron','aria-hidden':'true'},'⌄')),
 			el('p',{},t('低频设置。只影响本页面显示，不改变实际接口、出口策略或认证线路。')),
 			el('div',{class:'cdw-grid'},field(lineText(t('线路 A 名称'), lineNames),controls.campus_name,t('留空恢复默认名称。')),field(lineText(t('线路 B 名称'), lineNames),controls.f50_name,t('留空恢复默认名称。')))));
-		const deviceRows = [], deviceByMac = {}, deviceByIp = {}, savedByMac = {}, savedByIp = {};
-		for (const device of deviceCatalog) {
-			const mac = device.mac.toLowerCase();
-			if (!deviceByMac[mac]) deviceByMac[mac] = Object.assign({}, device, {mac});
-			if (!deviceByIp[device.ip]) deviceByIp[device.ip] = deviceByMac[mac];
-		}
-		for (const rule of savedDeviceRules) {
-			if (rule.mac && !savedByMac[rule.mac.toLowerCase()]) savedByMac[rule.mac.toLowerCase()] = rule;
-			if (rule.ip && !savedByIp[rule.ip]) savedByIp[rule.ip] = rule;
-		}
+		const deviceRows = [];
+		let deviceByMac = {}, deviceByIp = {}, savedByMac = {}, savedByIp = {};
 		const deviceList = el('div',{class:'cdw-device-rule-list'});
+		const refreshDevicesButton = el('button',{class:'cbi-button cbi-button-neutral',type:'button'},t('刷新设备'));
 		const deviceDetails = el('details',{class:'cdw-inline-help cdw-device-settings'},
 			el('summary',{},t('按设备选择 IPv4 出口'),el('span',{class:'cdw-chevron','aria-hidden':'true'},'⌄')),
-			el('p',{},t('低频设置。规则按 Wi-Fi MAC 识别设备，设备更换 DHCP 地址后仍会跟随。未选择的设备继续跟随全局策略。设备列表来自当前连接到 Wi-Fi 且已获取 DHCP IPv4 的终端，刷新页面更新。')),
+			el('p',{},t('规则按 Wi-Fi MAC 识别设备，设备更换 DHCP 地址后仍会跟随。设备列表合并 Wi-Fi、租约、静态主机和 LAN 邻居，在线状态仅作参考。')),
+			refreshDevicesButton,
 			deviceList);
 		const deviceLineChoices = [['',t('跟随全局策略')],['campus',lineNames.campus],['f50',lineNames.f50]];
 		function addDeviceRow(rule) {
@@ -517,19 +514,42 @@ return view.extend({
 			const row = el('div',{class:'cdw-device-rule'},
 				el('div',{class:'cdw-device-rule-head'},
 					el('strong',{},current ? current.name : t('已保存设备')),
-					el('small',{},(current ? t('当前连接 · ') + ip + ' · ' + mac : t('当前未连接 · ') + (mac || ip)))),
+					el('small',{},(current ? (current.online ? t('当前在线 · ') : t('当前离线 · ')) + ip + ' · ' + mac : t('当前未连接 · ') + (mac || ip)))),
 				field(t('IPv4 出口'),line));
 			deviceRows.push({identity,mac,ip,line,legacyIp,initialLine:rule.line || ''});
 			deviceList.appendChild(row);
 		}
-		for (const rule of savedDeviceRules) addDeviceRow(rule);
-		for (const device of deviceCatalog) if (!savedByMac[device.mac.toLowerCase()] && !savedByIp[device.ip]) addDeviceRow({mac:device.mac.toLowerCase(),ip:device.ip,name:device.name,line:''});
-		if (!deviceRows.length) deviceList.appendChild(el('p',{class:'cdw-note'},deviceData && deviceData.ok === false ?
-			t('暂时无法读取连接设备，请刷新页面重试。') : t('当前没有已获取 IPv4 的连接 Wi-Fi 设备。设备连接后刷新页面即可选择。')));
+		function rebuildDeviceList(rules) {
+			deviceByMac = {}; deviceByIp = {}; savedByMac = {}; savedByIp = {}; deviceRows.length = 0;
+			while (deviceList.firstChild) deviceList.removeChild(deviceList.firstChild);
+			for (const device of deviceCatalog) {
+				const mac = device.mac.toLowerCase();
+				if (!deviceByMac[mac]) deviceByMac[mac] = Object.assign({}, device, {mac});
+				if (!deviceByIp[device.ip]) deviceByIp[device.ip] = deviceByMac[mac];
+			}
+			for (const rule of (rules || [])) {
+				if (rule.mac && !savedByMac[rule.mac.toLowerCase()]) savedByMac[rule.mac.toLowerCase()] = rule;
+				if (rule.ip && !savedByIp[rule.ip]) savedByIp[rule.ip] = rule;
+				addDeviceRow(rule);
+			}
+			for (const device of deviceCatalog)
+				if (!savedByMac[device.mac.toLowerCase()] && !savedByIp[device.ip]) addDeviceRow({mac:device.mac.toLowerCase(),ip:device.ip,name:device.name,line:''});
+			if (!deviceRows.length) deviceList.appendChild(el('p',{class:'cdw-note'},deviceData && deviceData.ok === false ?
+				t('暂时无法读取连接设备，请刷新设备重试。') : t('当前没有可识别的 LAN 设备。设备接入后刷新设备即可选择。')));
+		}
+		rebuildDeviceList(savedDeviceRules);
+		refreshDevicesButton.addEventListener('click', async () => {
+			if (busy || actionInFlight) return;
+			const keep = readForm(); refreshDevicesButton.disabled = true;
+			const result = await withTimeout(getDevices(), STATUS_TIMEOUT_MS).catch(() => null);
+			if (result && Array.isArray(result.devices)) { deviceData = result; deviceCatalog = result.devices.filter(d => d && isMac(d.mac) && typeof d.ip === 'string' && typeof d.name === 'string'); rebuildDeviceList(keep.device_rules); notify(t('设备列表已刷新，未保存的规则已保留。'),false); }
+			else notify(t('设备列表刷新失败，未保存的规则已保留。'),true);
+			refreshDevicesButton.disabled = busy || actionInFlight; sync();
+		});
 		box.appendChild(deviceDetails);
-		controls.portal_ip = input('portal_ip','text',c.portal_ip || '172.18.3.3',{maxlength:'15',inputmode:'decimal'});
+		controls.portal_ip = input('portal_ip','text',c.portal_ip ?? '172.18.3.3',{maxlength:'15',inputmode:'decimal'});
 		controls.username = input('username','text',c.username,{maxlength:'128',autocomplete:'off'});
-		controls.interval = input('interval','number',c.interval || 15,{min:'15',max:'3600',step:'1'});
+		controls.interval = input('interval','number',c.interval ?? 15,{min:'5',max:'3600',step:'1'});
 		const pw = input('password','password','',{maxlength:'256',autocomplete:'new-password',
 			placeholder:c.has_password ? t('已保存；留空不修改') : t('未设置')});
 		const forget = input('forget','checkbox',false);
@@ -581,6 +601,8 @@ return view.extend({
 		function focusInvalid(form) {
 			const invalid = form.querySelector(':invalid');
 			if (!invalid) return true;
+			const details = invalid.closest && invalid.closest('details');
+			if (details) details.open = true;
 			setValidity(invalid, invalid.validationMessage || t('请修正此字段。'), false);
 			invalid.focus();
 			return false;
@@ -613,6 +635,7 @@ return view.extend({
 			root.setAttribute('aria-busy', actionBusy ? 'true' : 'false');
 			refreshButton.disabled = actionBusy || refreshPending;
 			probeButton.disabled = actionBusy || probePending;
+			refreshDevicesButton.disabled = actionBusy;
 			dirtyBanner.hidden = !dirty;
 			dirtyBanner.setAttribute('aria-hidden', dirty ? 'false' : 'true');
 			const enabled = controls.enabled.checked;
@@ -648,8 +671,9 @@ return view.extend({
 				if (!v6.disabled) used.push(v6.value);
 			}
 			const interfacesReady = !!cfg.campus_iface && !!cfg.f50_iface && cfg.campus_iface !== cfg.f50_iface;
-			loginButton.disabled = actionBusy || verificationPending || dirty || !enabled || !interfacesReady || (cfg.mode4 === 'f50' && !wants6('campus'));
-			const loginReason = actionBusy ? t('认证请求进行中…') : verificationPending ? t('正在确认网络切换结果，请稍候。') : dirty ? t('请先保存当前配置。') : !enabled ? t('请先启用双线路管理。') : !cfg.campus_iface || !cfg.f50_iface ? t('请先选择线路 A 和线路 B 两条上联接口。') : !interfacesReady ? t('线路 A 和线路 B 不能使用同一个接口。') : (cfg.mode4 === 'f50' && !wants6('campus')) ? t('当前只使用线路 B。选择包含线路 A 的出口策略并保存后，才能手动认证。') : '';
+			const deviceUsesCampus = Array.isArray(cfg.device_rules) && cfg.device_rules.some(rule => rule && rule.line === 'campus');
+			loginButton.disabled = actionBusy || verificationPending || dirty || !enabled || !interfacesReady || (cfg.mode4 === 'f50' && !wants6('campus') && !deviceUsesCampus);
+			const loginReason = actionBusy ? t('认证请求进行中…') : verificationPending ? t('正在确认网络切换结果，请稍候。') : dirty ? t('请先保存当前配置。') : !enabled ? t('请先启用双线路管理。') : !cfg.campus_iface || !cfg.f50_iface ? t('请先选择线路 A 和线路 B 两条上联接口。') : !interfacesReady ? t('线路 A 和线路 B 不能使用同一个接口。') : (cfg.mode4 === 'f50' && !wants6('campus') && !deviceUsesCampus) ? t('当前只使用线路 B。选择包含线路 A 的出口策略，或为设备指定线路 A，再保存后才能手动认证。') : '';
 			if (loginReason) { loginHint.textContent = loginReason; loginHint.removeAttribute('hidden'); } else { loginHint.textContent = ''; loginHint.setAttribute('hidden', 'true'); }
 			undo.disabled = actionBusy || verificationPending || !dirty;
 			save.disabled = actionBusy || verificationPending || (!dirty && !enabled);

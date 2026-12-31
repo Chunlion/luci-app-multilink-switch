@@ -1,0 +1,3 @@
+root/** text eol=lf
+scripts/** text eol=lf
+Makefile text eol=lf

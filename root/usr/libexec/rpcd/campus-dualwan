@@ -20,7 +20,7 @@ function interfaces(u) {
 	u.foreach('network','interface', (s) => {
 		let n=s['.name'];
 		if (match(n,/^[A-Za-z_][A-Za-z0-9_]{0,14}$/) && !s['.anonymous'] &&
-		    !match(n,/^(lan|loopback|globals|cdw[46]|cdw_lan[46]|c[46]_(campus|f50))$/)) push(names,n);
+		    !match(n,/^(lan|loopback|globals|cdw.*|c[46]_(campus|f50))$/)) push(names,n);
 	});
 	return sort(names);
 }
@@ -146,28 +146,63 @@ function commandJson(command,maxlen) {
 	try { return json(raw); } catch (_) { return null; }
 }
 function devices() {
-	let wifi=commandJson("ubus call iwinfo devices '{}' 2>/dev/null",65536), leases={};
-	if (!wifi || type(wifi.devices)!='array') return fail('无法读取 Wi-Fi 设备。');
-	let lp=fs.popen("awk 'NF >= 4 { print tolower($2) \"\\t\" $3 \"\\t\" $4 }' /tmp/dhcp.leases 2>/dev/null",'r');
+	let wifi=commandJson("ubus call iwinfo devices '{}' 2>/dev/null",65536), leases={}, entries={}, order=[];
+	function add(mac,ip,label,online) {
+		if (!macAddress(mac) || !private4(ip)) return;
+		mac=lc(mac);
+		let e=entries[mac];
+		if (!e) { e={mac:mac,ip:ip,name:'局域网设备',online:false}; entries[mac]=e; push(order,mac); }
+		if (online || !e.ip) e.ip=ip;
+		if (online) e.online=true;
+		if (textok(label,64) && label!='*') e.name=label;
+	}
+	let lp=fs.popen("awk 'NF >= 4 { print tolower($2) \\"\\t\\" $3 \\"\\t\\" $4 }' /tmp/dhcp.leases 2>/dev/null",'r');
 	if (lp) { let raw=lp.read(32769); lp.close();
-		for (let line in split(raw || '','\n')) {
-			let p=split(line,'\t');
-			if (length(p)>=3 && private4(p[1])) leases[p[0]]={ip:p[1],name:p[2]};
+		for (let line in split(raw || '','\\n')) {
+			let p=split(line,'\\t');
+			if (length(p)>=3 && private4(p[1]) && macAddress(p[0])) leases[p[0]]={ip:p[1],name:p[2]};
 		}
 	}
-	let out=[], seen={};
-	for (let device in wifi.devices) {
+	let hosts=fs.popen("uci -q show dhcp 2>/dev/null",'r'), staticHosts={};
+	if (hosts) { let raw=hosts.read(65537); hosts.close();
+		for (let line in split(raw || '','\\n')) {
+			let p=split(line,'='); if (length(p)<2) continue;
+			let key=p[0], value=p[1] || '';
+			if (length(value)>=2 && substr(value,0,1)=="'" && substr(value,length(value)-1,1)=="'") value=substr(value,1,length(value)-2);
+			let suffix=substr(key,length(key)-4,4), section=substr(key,0,length(key)-5);
+			if (!staticHosts[section]) staticHosts[section]={};
+			if (suffix=='.mac' || suffix=='.ip' || suffix=='.name') staticHosts[section][suffix]=value;
+		}
+	}
+	for (let section in staticHosts) {
+		let h=staticHosts[section];
+		for (let m in split(h['.mac'] || ' ',' ')) {
+			let mac=split(h['.mac'] || ' ',' ')[m], lease=leases[lc(mac)];
+			if (lease) add(mac,lease.ip,h['.name'] || lease.name,false);
+			else add(mac,h['.ip'],h['.name'],false);
+		}
+	}
+	let np=fs.popen("ip neigh show dev br-lan 2>/dev/null",'r');
+	if (np) { let raw=np.read(32769); np.close();
+		for (let line in split(raw || '','\\n')) {
+			let p=split(line,' '), mac='', state=p[length(p)-1], ip=p[0];
+			for (let i=1;i<length(p);i++) if (p[i]=='lladdr' && i+1<length(p)) mac=p[i+1];
+			let lease=leases[lc(mac)];
+			if (macAddress(mac) && private4(ip)) add(mac,ip,lease ? lease.name : '',state!='FAILED' && state!='INCOMPLETE');
+		}
+	}
+	if (wifi && type(wifi.devices)=='array') for (let device in wifi.devices) {
 		if (type(device)!='string' || !match(device,/^[A-Za-z0-9_.-]{1,15}$/)) continue;
 		let assoc=commandJson(sprintf("ubus call iwinfo assoclist '%J' 2>/dev/null",{device:device}),131072);
 		if (!assoc || type(assoc.results)!='array') continue;
 		for (let station in assoc.results) {
 			if (station.authorized===false || !macAddress(station.mac)) continue;
 			let mac=lc(station.mac), lease=leases[mac];
-			if (!lease || seen[lease.ip]) continue;
-			let label=textok(lease.name,64) && lease.name!='*' ? lease.name : 'Wi-Fi 设备';
-			seen[lease.ip]=true; push(out,{mac:mac,ip:lease.ip,name:label});
+			if (lease) add(mac,lease.ip,textok(lease.name,64) && lease.name!='*' ? lease.name : 'Wi-Fi 设备',true);
 		}
 	}
+	let out=[];
+	for (let mac in order) if (entries[order[mac]]) push(out,entries[order[mac]]);
 	return {ok:true,devices:out};
 }
 function check(v,action,pw) {
@@ -177,8 +212,8 @@ function check(v,action,pw) {
 	    type(v.enabled)!='bool' || type(v.auto_login)!='bool' || index(modes,v.mode4)<0 ||
 	    (v.mode6!='disabled' && index(modes,v.mode6)<0) || type(v.quota_auto_switch)!='bool') return '出口策略无效。';
 	for (let k in ['campus_weight','f50_weight','interval']) {
-		if (type(v[k])!='int' || v[k]<(k=='interval'?15:1) || v[k]>(k=='interval'?3600:100))
-			return '权重应为 1–100，检查间隔应为 15–3600 秒。';
+		if (type(v[k])!='int' || v[k]<(k=='interval'?5:1) || v[k]>(k=='interval'?3600:100))
+			return '权重应为 1–100，检查间隔应为 5–3600 秒。';
 	}
 	for (let k in ['campus_quota_mb','f50_quota_mb','quota_month_free_mb','quota_month_cap_mb'])
 		if (type(v[k])!='int' || v[k]<0 || v[k]>1048576) return '流量限额应为 0–1048576 MiB，0 表示不限额。';

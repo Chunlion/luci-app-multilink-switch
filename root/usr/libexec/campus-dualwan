@@ -109,7 +109,7 @@ run_artifacts_safe() {
         [ -e "$path" ] || [ -L "$path" ] || continue
         entry=${path##*/}
         case "$entry" in
-            controller.lock|probe.lock|detail.tmp|detail|guard.rollback|guard.live.rollback|guard.restore|guard.new|guard.live.new|guard.probe|guard|guard.live|batch|old.guard|before|candidate|transition|active.guard|empty|renew.guard|rebind.guard|dns.original|dns.original.tmp|quarantine.guard.new|quarantine.batch|identity_fault.tmp|identity_fault|quarantine.tmp|quarantine|auth.tmp|auth|auth_time|backoff|retry|login|recheck|quota.tmp|quota|health.tmp|health|f50_health.tmp|f50_health|rebind_until|f50_recover) ;;
+            controller.lock|probe.lock|detail.tmp|detail|guard.rollback|guard.live.rollback|guard.restore|guard.new|guard.live.new|guard.probe|guard|guard.live|batch|old.guard|before|candidate|transition|active.guard|empty|renew.guard|rebind.guard|dns.original|dns.original.tmp|quarantine.guard.new|quarantine.batch|identity_fault.tmp|identity_fault|quarantine.tmp|quarantine|auth.tmp|auth|auth_time|backoff|retry|health_retry|login|recheck|quota.tmp|quota|health.tmp|health|f50_health.tmp|f50_health|rebind_until|f50_recover|probe.campus4|probe.campus6|probe.f504|probe.f506) ;;
             *) return 1;;
         esac
         regular_artifact "$path" || return 1
@@ -178,7 +178,7 @@ flag_on() { case "$1" in 1|yes|on|true|enabled) return 0;; *) return 1;; esac; }
 iface_name() {
     name "$1" || return 1
     # Interface, member, policy and rule share one UCI section namespace.
-    case "$1" in lan|loopback|globals|cdw[46]|cdw_lan[46]|c[46]_campus|c[46]_f50) return 1;; esac
+    case "$1" in lan|loopback|globals|cdw*|c[46]_campus|c[46]_f50) return 1;; esac
 }
 # Never log the full UCI config. Only these non-secret options are read here.
 options() {
@@ -192,24 +192,28 @@ options() {
     up_threshold=$(cfg up_threshold); min_hold_sec=$(cfg min_hold_sec)
     dns_failover=$(cfg dns_failover); campus_allow_nets=$(cfg campus_allow_nets)
     # Missing legacy quota fields mean unlimited. The packaged default file
-    # carries the school defaults explicitly, so an upgraded old config keeps
-    # its previous 0/unlimited behaviour.
+    # carries the school defaults explicitly, while upgraded configurations
+    # keep their existing values.
     [ -n "$qcm" ] || qcm=0; [ -n "$qfm" ] || qfm=0; [ -n "$quota_auto" ] || quota_auto=1
     [ -n "$quota_direction" ] || quota_direction=rx
     [ -n "$qmonth_free" ] || qmonth_free=204800; [ -n "$qmonth_cap" ] || qmonth_cap=409600
     [ -n "$flush_conntrack" ] || flush_conntrack=1; [ -n "$down_threshold" ] || down_threshold=3
     [ -n "$up_threshold" ] || up_threshold=2; [ -n "$min_hold_sec" ] || min_hold_sec=60
     [ -n "$dns_failover" ] || dns_failover=1
-    [ -n "$campus_allow_nets" ] || campus_allow_nets=172.18.3.3/32
+    if ! uci -q get campus_dualwan.main.campus_allow_nets >/dev/null 2>&1; then
+        campus_allow_nets=172.18.3.3/32
+    fi
     quota_load
 }
 quota_field_file() { sed -n "s/^$1=//p" "$2" 2>/dev/null | head -n 1; }
 quota_state_defaults() {
     q_date= q_month= q_campus_device= q_f50_device=
+    q_direction=
     q_campus_base=0 q_f50_base=0 q_campus_used=0 q_f50_used=0
     q_campus_month_used=0 q_f50_month_used=0 q_month_used=0
     q_campus_exhausted=0 q_f50_exhausted=0 q_month_exhausted=0
     q_last_epoch=0 q_last_persist_epoch=0 q_last_persist_total=0 q_time_untrusted=0
+    q_pending_switch=0
 }
 quota_load_file() {
     local path=$1 value
@@ -225,6 +229,8 @@ quota_load_file() {
     q_last_epoch=$(quota_field_file last_epoch "$path"); q_last_persist_epoch=$(quota_field_file last_persist_epoch "$path")
     q_last_persist_total=$(quota_field_file last_persist_total "$path")
     q_time_untrusted=$(quota_field_file time_untrusted "$path")
+    q_direction=$(quota_field_file direction "$path")
+    q_pending_switch=$(quota_field_file pending_switch "$path")
     [ -n "$q_campus_base" ] || q_campus_base=0; [ -n "$q_f50_base" ] || q_f50_base=0
     [ -n "$q_campus_used" ] || q_campus_used=0; [ -n "$q_f50_used" ] || q_f50_used=0
     [ -n "$q_campus_month_used" ] || q_campus_month_used=0; [ -n "$q_f50_month_used" ] || q_f50_month_used=0
@@ -233,18 +239,21 @@ quota_load_file() {
     [ -n "$q_last_epoch" ] || q_last_epoch=0; [ -n "$q_last_persist_epoch" ] || q_last_persist_epoch=0
     [ -n "$q_last_persist_total" ] || q_last_persist_total=0
     [ -n "$q_time_untrusted" ] || q_time_untrusted=0
+    [ -n "$q_pending_switch" ] || q_pending_switch=0
     case "$q_date" in ????-??-??|'') ;; *) return 1;; esac
     case "$q_month" in ????-??|'') ;; *) return 1;; esac
+    case "$q_direction" in ''|rx|rxtx) ;; *) return 1;; esac
     for value in "$q_campus_base" "$q_f50_base" "$q_campus_used" "$q_f50_used" "$q_campus_month_used" "$q_f50_month_used" "$q_month_used" "$q_last_epoch" "$q_last_persist_epoch" "$q_last_persist_total"; do
         case "$value" in ''|*[!0-9]*) return 1;; esac
     done
     quota_devices_valid "$q_campus_device" || return 1; quota_devices_valid "$q_f50_device" || return 1
-    quota_flag "$q_campus_exhausted" && quota_flag "$q_f50_exhausted" && quota_flag "$q_month_exhausted" && quota_flag "$q_time_untrusted"
+    quota_flag "$q_campus_exhausted" && quota_flag "$q_f50_exhausted" && quota_flag "$q_month_exhausted" && quota_flag "$q_time_untrusted" && quota_flag "$q_pending_switch"
 }
 quota_load() {
     QUOTA_INVALID=0
     QUOTA_TIME_UNTRUSTED=0
     QUOTA_HAS_STATE=0
+    QUOTA_SAMPLED=0
     quota_state_defaults
     if [ -e "$QUOTA_RUNTIME" ] || [ -L "$QUOTA_RUNTIME" ]; then
         quota_load_file "$QUOTA_RUNTIME" || { QUOTA_INVALID=1; return 0; }
@@ -284,12 +293,33 @@ mac_address() {
 }
 normalize_mac() { printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]'; }
 lease_ipv4_for_mac() {
-    local mac=$1
+    local mac=$1 ip
     mac_address "$mac" || return 1
     mac=$(normalize_mac "$mac")
-    awk -v mac="$mac" 'tolower($2)==mac && NF>=3 && $3 ~ /^[0-9]+([.][0-9]+){3}$/ { print $3; exit }' /tmp/dhcp.leases 2>/dev/null | while read -r ip; do
-        private_ipv4 "$ip" && printf '%s\n' "$ip"
-    done
+    ip=$(awk -v mac="$mac" 'tolower($2)==mac && NF>=3 && $3 ~ /^[0-9]+([.][0-9]+){3}$/ { print $3; exit }' /tmp/dhcp.leases 2>/dev/null)
+    if private_ipv4 "$ip"; then
+        printf '%s\n' "$ip"
+        return 0
+    fi
+    # A configured static host may not appear in the active dnsmasq lease file.
+    # Resolve it from UCI so a MAC rule remains usable while the client is
+    # offline or has not renewed its lease yet.
+    ip=$(uci -q show dhcp 2>/dev/null | awk -F= -v mac="$mac" '
+        $1 ~ /^dhcp\\..*\\.mac$/ {
+            v=$2
+            if (substr(v,1,1)=="\\047" && substr(v,length(v),1)=="\\047")
+                v=substr(v,2,length(v)-2)
+            section=$1; sub(/\\.mac$/, "", section)
+            if (tolower(v)==mac) wanted=section
+        }
+        wanted && $1==wanted ".ip" {
+            v=$2
+            if (substr(v,1,1)=="\\047" && substr(v,length(v),1)=="\\047")
+                v=substr(v,2,length(v)-2)
+            print v; exit
+        }
+    ')
+    private_ipv4 "$ip" && printf '%s\n' "$ip"
 }
 active_device_rule_items() {
     local item key role ip seen=''
@@ -390,12 +420,21 @@ last_epoch=$q_last_epoch
 last_persist_epoch=$q_last_persist_epoch
 last_persist_total=$q_last_persist_total
 time_untrusted=$q_time_untrusted
+direction=$q_direction
+pending_switch=$q_pending_switch
 EOF
     chmod 600 "$tmp" || return 1
     safe_replace "$tmp" "$path"
 }
 quota_save() {
     local force=${1:-0} now total persisted delta elapsed
+    [ "${QUOTA_INVALID:-0}" = 1 ] && return 1
+    if [ "${QUOTA_SAMPLED:-0}" != 1 ]; then
+        quota_update_line campus "$c4" "$c6"
+        quota_update_line f50 "$f4" "$f6"
+        q_month_used=$(awk -v a="$q_campus_month_used" -v b="$q_f50_month_used" 'BEGIN {printf "%.0f\n",a+b}')
+        QUOTA_SAMPLED=1
+    fi
     quota_state_write "$QUOTA_RUNTIME" || return 1
     now=$(date '+%s' 2>/dev/null); case "$now" in ''|*[!0-9]*) now=0;; esac
     total=$(awk -v a="$q_campus_month_used" -v b="$q_f50_month_used" 'BEGIN {printf "%.0f\n",a+b}')
@@ -409,7 +448,7 @@ quota_save() {
     quota_state_write "$QUOTA_RUNTIME"
 }
 quota_prepare() {
-    local today month epoch year old_campus old_f50 old_month limit trusted=1
+    local today month epoch year old_campus old_f50 old_month old_direction limit trusted=1
     quota_load
     [ "$QUOTA_INVALID" = 0 ] || return 1
     today=$(date '+%Y-%m-%d'); month=$(date '+%Y-%m'); year=$(date '+%Y'); epoch=$(date '+%s' 2>/dev/null)
@@ -418,7 +457,12 @@ quota_prepare() {
     case "$month" in ????-??) ;; *) trusted=0;; esac
     case "$year" in 20[2-9][0-9]|2[1-9][0-9][0-9]) ;; *) trusted=0;; esac
     [ "$trusted" = 1 ] && [ "${q_last_epoch:-0}" -gt 0 ] 2>/dev/null && [ "$epoch" -lt "$q_last_epoch" ] 2>/dev/null && trusted=0
-    QUOTA_TIME_UNTRUSTED=0; QUOTA_NEW_PERIOD=0; QUOTA_PERIOD_CHANGED=0
+    QUOTA_TIME_UNTRUSTED=0; QUOTA_NEW_PERIOD=0; QUOTA_PERIOD_CHANGED=0; QUOTA_SAMPLED=0
+    old_direction=$q_direction
+    if [ -n "$old_direction" ] && [ "$old_direction" != "$quota_direction" ]; then
+        q_campus_base=0; q_f50_base=0; QUOTA_PERIOD_CHANGED=1
+    fi
+    q_direction=$quota_direction
     if [ "$trusted" = 1 ]; then
         if [ -z "$q_date" ]; then q_date=$today; QUOTA_NEW_PERIOD=1; QUOTA_PERIOD_CHANGED=1
         elif [ "$q_date" != "$today" ]; then q_date=$today; q_campus_base=0; q_f50_base=0; q_campus_used=0; q_f50_used=0; QUOTA_NEW_PERIOD=1; QUOTA_PERIOD_CHANGED=1; fi
@@ -436,8 +480,10 @@ quota_prepare() {
     limit=$(quota_bytes "${qfm:-0}"); [ "$limit" -gt 0 ] 2>/dev/null && [ "$q_f50_used" -ge "$limit" ] 2>/dev/null && q_f50_exhausted=1
     limit=$(quota_bytes "${qmonth_cap:-0}"); [ "$limit" -gt 0 ] 2>/dev/null && [ "$q_month_used" -ge "$limit" ] 2>/dev/null && q_month_exhausted=1
     [ "$quota_auto" = 1 ] || { q_campus_exhausted=0; q_f50_exhausted=0; }
+    # The monthly cap applies to the combined two-line total.
     QUOTA_CHANGED=0
     [ "$old_campus" = "$q_campus_exhausted" ] && [ "$old_f50" = "$q_f50_exhausted" ] && [ "$old_month" = "$q_month_exhausted" ] || QUOTA_CHANGED=1
+    [ "$q_pending_switch" = 1 ] && QUOTA_CHANGED=1
     quota_save
 }
 quota_member_allowed() {
@@ -584,7 +630,7 @@ separate_subnets() {
 validate() {
     local kind v cm fm iface
     committed network && committed firewall || { bad '网络或防火墙存在未提交的更改，请先处理'; return 1; }
-    [ "$enabled" = 1 ] && mode "$m4" && { [ "$m6" = disabled ] || mode "$m6"; } && number "$cw" 1 100 && number "$fw" 1 100 && number "$gap" 15 3600 && quota_number "${qcm:-0}" && quota_number "${qfm:-0}" && quota_number "${qmonth_free:-0}" && quota_number "${qmonth_cap:-0}" && quota_flag "${quota_auto:-0}" && quota_direction_valid "$quota_direction" && quota_flag "${flush_conntrack:-1}" && quota_flag "${dns_failover:-1}" && number "${down_threshold:-3}" 1 10 && number "${up_threshold:-2}" 1 10 && seconds "${min_hold_sec:-60}" 0 86400 && campus_nets_valid && device_rules_valid || { bad '配置值无效'; return 1; }
+    [ "$enabled" = 1 ] && mode "$m4" && { [ "$m6" = disabled ] || mode "$m6"; } && number "$cw" 1 100 && number "$fw" 1 100 && number "$gap" 5 3600 && quota_number "${qcm:-0}" && quota_number "${qfm:-0}" && quota_number "${qmonth_free:-0}" && quota_number "${qmonth_cap:-0}" && quota_flag "${quota_auto:-0}" && quota_direction_valid "$quota_direction" && quota_flag "${flush_conntrack:-1}" && quota_flag "${dns_failover:-1}" && number "${down_threshold:-3}" 1 10 && number "${up_threshold:-2}" 1 10 && seconds "${min_hold_sec:-60}" 0 86400 && campus_nets_valid && device_rules_valid || { bad '配置值无效'; return 1; }
     for v in ip nft iptables ip6tables flock jsonfilter mwan3; do command -v "$v" >/dev/null || { bad "缺少组件：$v"; return 1; }; done
     [ -x "$MW" ] && [ -r "$HOOK" ] || { bad '请先安装匹配固件的 mwan3 2.x'; return 1; }
     nft list table inet fw4 >/dev/null 2>&1 || { bad '本插件需要正在运行的 firewall4'; return 1; }
@@ -618,7 +664,7 @@ iface_block() {
     # Portal/private-network exception and Fake-IP fallback have a live route.
     if [ "$active" = 1 ] && { [ "$role:$fam" != campus:4 ] || [ "$m4" = f50 ]; }; then
         if [ "$fam" = 4 ]; then printf "\tlist track_ip '223.5.5.5'\n\tlist track_ip '119.29.29.29'\n"; else printf "\tlist track_ip '2400:3200::1'\n\tlist track_ip '2606:4700:4700::1111'\n"; fi
-        printf "\toption reliability '1'\n\toption count '1'\n\toption timeout '2'\n\toption interval '10'\n\toption down '%s'\n\toption up '%s'\n" "$down_threshold" "$up_threshold"
+        printf "\toption reliability '1'\n\toption count '1'\n\toption timeout '2'\n\toption interval '4'\n\toption down '%s'\n\toption up '%s'\n" "$down_threshold" "$up_threshold"
     fi
 }
 member_block() {
@@ -651,18 +697,16 @@ device_rules_changed() {
     return 0
 }
 fake_ip_policy_block() {
-    local fam=$1 active_f=$2 active_c=$3 ca=$4 network added=0
+    local fam=$1 active_f=$2 active_c=$3 ca=$4 network
     [ "$active_f" = 1 ] || return 0
     if [ "$fam" = 4 ]; then network='198.18.0.0/16'; else network='2001:2::/64'; fi
     printf "config policy 'cdw_fake%s'\n\toption last_resort 'unreachable'\n" "$fam"
-    if quota_member_allowed f50; then printf "\tlist use_member 'c%s_f50'\n" "$fam"; added=1; fi
-    # Keep Fake-IP usable when the F50 is down or over quota. This member is
-    # intentionally private to the Fake-IP policy, so fixed-F50 mode does not
-    # change its ordinary traffic policy.
+    if quota_member_allowed f50; then printf "\tlist use_member 'c%s_f50'\n" "$fam"; fi
+    # Keep Fake-IP on F50 while it is healthy, then let mwan3 use the campus
+    # member as a fallback when F50 is offline or over quota.
     if [ -n "$ca" ] && quota_member_allowed campus; then
-        printf "\tlist use_member 'cdw_fake_campus%s'\n" "$fam"
-        [ "$added" = 1 ] || printf "# Fake-IP uses the campus member while F50 is unavailable\n"
-        printf "config member 'cdw_fake_campus%s'\n\toption interface '%s'\n\toption metric '2'\n" "$fam" "$ca"
+        printf "\tlist use_member 'cdw_fcamp%s'\n" "$fam"
+        printf "config member 'cdw_fcamp%s'\n\toption interface '%s'\n\toption metric '2'\n" "$fam" "$ca"
     fi
     printf "config rule 'cdw_fake_r%s'\n\toption dest_ip '%s'\n\toption family 'ipv%s'\n\toption proto 'all'\n\toption use_policy 'cdw_fake%s'\n" "$fam" "$network" "$fam" "$fam"
 }
@@ -672,11 +716,11 @@ campus_exception_block() {
     for net in $(printf '%s' "$campus_allow_nets" | tr ',' ' '); do
         private_cidr "$net" || continue
         [ "$added" = 1 ] || {
-            printf "config member 'cdw_campus_exception'\n\toption interface '%s'\n\toption metric '1'\n" "$ca"
-            printf "config policy 'cdw_campus_exception'\n\toption last_resort 'unreachable'\n\tlist use_member 'cdw_campus_exception'\n"
+            printf "config member 'cdw_ce_m'\n\toption interface '%s'\n\toption metric '1'\n" "$ca"
+            printf "config policy 'cdw_ce_p'\n\toption last_resort 'unreachable'\n\tlist use_member 'cdw_ce_m'\n"
             added=1
         }
-        printf "config rule 'cdw_campus_exception_r%s'\n\toption dest_ip '%s'\n\toption family 'ipv4'\n\toption proto 'all'\n\toption use_policy 'cdw_campus_exception'\n" "$index" "$net"
+        printf "config rule 'cdw_ce_r%s'\n\toption src_iface 'lan'\n\toption dest_ip '%s'\n\toption family 'ipv4'\n\toption proto 'all'\n\toption use_policy 'cdw_ce_p'\n" "$index" "$net"
         index=$((index+1))
     done
 }
@@ -709,6 +753,7 @@ render() {
     if wants "$m4" f50; then b4=1; fi
     # A fixed-F50 policy still needs the campus interface present for the
     # Portal/private-network exception and Fake-IP fallback.
+    [ -n "$f4" ] && b4=1
     [ "$b4" = 1 ] && [ -n "$campus_allow_nets" ] && a4=1
     if wants "$m6" campus; then a6=1; fi
     if wants "$m6" f50; then b6=1; fi
@@ -948,32 +993,52 @@ gateway4() {
     printf '%s\n' "$gw"
 }
 guard_file() {
-    local kind=$1 family m other nf use_c use_f item role
+    local kind=$1 family m other nf item role ip net gw
     printf '# %s %s %s %s\n' "$kind" "$ld" "$cd4" "$fd4"
     printf 'table inet campus_dualwan {\n chain cdw_forward {\n type filter hook forward priority -5; policy accept;\n'
     for family in 4 6; do
         if [ "$family" = 4 ]; then m=$m4; nf=ipv4; else m=$m6; nf=ipv6; fi
-        if [ "$family" = 4 ]; then
-            use_c=0; use_f=0
-            wants "$m4" campus && use_c=1
-            wants "$m4" f50 && use_f=1
-            for item in $(device_rule_items); do
-                role=${item#*|}
-                [ "$role" = campus ] && use_c=1
-                [ "$role" = f50 ] && use_f=1
-            done
-            [ "$use_c:$use_f" = 1:1 ] && continue
-        fi
         case "$kind:$m" in
             full:*|*:disabled) printf ' iifname "%s" oifname { "%s", "%s" } meta nfproto %s counter drop\n' "$ld" "$cd4" "$fd4" "$nf";;
-            *:campus|*:f50) [ "$m" = campus ] && other=$fd4 || other=$cd4
-                local gw=''
-                if [ "$family" = 4 ]; then gw=$(gateway4 "$other"); fi
+            *:campus|*:f50)
+                if [ "$family" = 4 ]; then
+                    [ "$m" = campus ] && other=$fd4 || other=$cd4
+                else
+                    [ "$m" = campus ] && other=$(device "$f6") || other=$(device "$c6")
+                fi
+                if [ "$family" = 4 ]; then
+                    for item in $(active_device_rule_items); do
+                        ip=${item%%|*}; role=${item#*|}
+                        if [ "$m" = campus ] && [ "$role" = f50 ]; then
+                            printf ' iifname "%s" oifname "%s" ip saddr %s counter accept\n' "$ld" "$other" "$ip"
+                        elif [ "$m" = f50 ] && [ "$role" = campus ]; then
+                            printf ' iifname "%s" oifname "%s" ip saddr %s counter accept\n' "$ld" "$other" "$ip"
+                        fi
+                    done
+                    gw=$(gateway4 "$other")
+                    if [ -n "$gw" ]; then
+                        if [ "$m" = campus ]; then
+                            printf ' iifname "%s" oifname "%s" ip daddr 198.18.0.0/16 counter accept\n' "$ld" "$other"
+                        else
+                            for net in $(printf '%s' "$campus_allow_nets" | tr ',' ' '); do
+                                private_cidr "$net" && printf ' iifname "%s" oifname "%s" ip daddr %s counter accept\n' "$ld" "$other" "$net"
+                            done
+                        fi
+                    fi
+                else
+                    if [ "$m" = campus ]; then
+                        printf ' iifname "%s" oifname "%s" ip6 daddr 2001:2::/64 counter accept\n' "$ld" "$other"
+                    fi
+                    gw=''
+                fi
                 if [ -n "$gw" ]; then
                     printf ' iifname "%s" oifname "%s" meta nfproto ipv4 ip daddr != %s counter drop\n' "$ld" "$other" "$gw"
                 else printf ' iifname "%s" oifname "%s" meta nfproto %s counter drop\n' "$ld" "$other" "$nf"; fi;;
         esac
     done
+    if [ "$kind" = quarantine ] && devname "$fd4" && [ "$fd4" != "$ld" ]; then
+        printf ' chain cdw_quarantine { type filter hook forward priority -4; policy accept; iifname "%s" oifname "%s" counter drop; }\n' "$ld" "$fd4"
+    fi
     printf ' }\n}\n'
 }
 owns_config() {
@@ -1105,6 +1170,7 @@ snapshot() {
 }
 apply_locked() {
     local source=${1-} first=0 was=0 old="$RUN/before" err='' cmd
+    CONNTRACK_STATUS=''
     committed campus_dualwan || { bad '插件配置有未提交的更改'; return 1; }
     options
     if [ -e "$STATE.new" ] || [ -L "$STATE.new" ]; then
@@ -1168,8 +1234,7 @@ apply_locked() {
         return 1
     fi
     if [ "$first" = 0 ] && [ "$was" = 1 ]; then
-        conntrack_flush_iface campus
-        conntrack_flush_iface f50
+        conntrack_flush_departed "$RUN/before" "$RUN/candidate"
     fi
     dns_failover_apply || note 'DNS 容灾片段未能更新，保留原 dnsmasq 配置'
     if [ -n "$CONNTRACK_STATUS" ]; then note "已应用；仅管理 LAN 转发的新连接；$CONNTRACK_STATUS"
@@ -1240,34 +1305,45 @@ conntrack_mark_for_iface() {
     return 1
 }
 conntrack_flush_iface() {
-    local role=$1 iface dev mark ip did=0
+    local role=$1 iface iface6 mark did=0 family
     [ "$flush_conntrack" = 1 ] || return 0
     if ! command -v conntrack >/dev/null 2>&1; then
         CONNTRACK_STATUS="未安装 conntrack，未清理 $role 旧连接"
-        note "线路切换已完成，$CONNTRACK_STATUS"
         return 0
     fi
     [ "$role" = campus ] && iface=$c4 || iface=$f4
-    mark=$(conntrack_mark_for_iface "$iface")
-    if [ -n "$mark" ]; then
-        conntrack -D -m mark --mark "$mark" >/dev/null 2>&1 && did=1
-    fi
-    # A mark is not present on every old flow. Restrict the fallback to the
-    # selected uplink source address, never to the whole table.
-    if [ "$did" = 0 ]; then
-        dev=$(l3 "$iface"); devname "$dev" || dev=$(device "$iface")
-        for ip in $(ip -4 -o addr show dev "$dev" scope global 2>/dev/null | awk '{split($4,a,"/");print a[1]}'); do
-            case "$ip" in *[!0-9.]*) continue;; esac
-            conntrack -D -s "$ip" >/dev/null 2>&1 && did=1
-        done
-        for ip in $(ip -6 -o addr show dev "$dev" scope global 2>/dev/null | awk '{split($4,a,"/");print a[1]}'); do
-            case "$ip" in *[!0-9A-Fa-f:.]*) continue;; esac
-            conntrack -D -s "$ip" >/dev/null 2>&1 && did=1
-        done
-    fi
+    [ "$role" = campus ] && iface6=$c6 || iface6=$f6
+    for family in 4 6; do
+        [ "$family" = 4 ] && iface=$iface || iface=$iface6
+        [ "$family" = 6 ] && [ "$m6" = disabled ] && continue
+        mark=$(conntrack_mark_for_iface "$iface") || mark=''
+        [ -n "$mark" ] || continue
+        conntrack -D -f "ipv$family" --mark "$mark" >/dev/null 2>&1 && did=1
+    done
     [ "$did" = 1 ] && CONNTRACK_STATUS="已按 $role 出口选择性清理旧连接" || CONNTRACK_STATUS="已检查 $role 旧连接，无需清理或 conntrack 未找到匹配项"
-    note "$CONNTRACK_STATUS"
     return 0
+}
+policy_has_member_file() {
+    local path=$1 fam=$2 role=$3
+    [ -r "$path" ] || return 1
+    awk -v policy="cdw$fam" -v member="c${fam}_${role}" '
+        $1=="config" && $2=="policy" {inside=($3=="\047" policy "\047") ; next}
+        inside && $1=="list" && $2=="use_member" && $3=="\047" member "\047" {found=1}
+        END {exit !found}
+    ' "$path"
+}
+conntrack_flush_departed() {
+    local old=$1 new=$2 role family departed
+    for role in campus f50; do
+        departed=0
+        for family in 4 6; do
+            [ "$family" = 6 ] && [ "$m6" = disabled ] && continue
+            policy_has_member_file "$old" "$family" "$role" || continue
+            policy_has_member_file "$new" "$family" "$role" && continue
+            departed=1
+        done
+        [ "$departed" = 1 ] && conntrack_flush_iface "$role"
+    done
 }
 health_field() { sed -n "s/^$1=//p" "$RUN/health" 2>/dev/null | head -n 1; }
 health_load() {
@@ -1290,29 +1366,63 @@ watch_f50_health() {
     case "$current" in online|offline) ;; *) return 0;; esac
     previous=$(sed -n 's/^state=//p' "$RUN/f50_health" 2>/dev/null | head -n 1)
     printf 'state=%s\n' "$current" | private_write "$RUN/f50_health.tmp" && safe_replace "$RUN/f50_health.tmp" "$RUN/f50_health"
-    [ "$previous" = online ] && [ "$current" = offline ] && conntrack_flush_iface f50
+    [ "$previous" = online ] && [ "$current" = offline ] &&
+        policy_has_member_file "$ETC/config/mwan3" 4 f50 && conntrack_flush_iface f50
 }
 dns_failover_remove() {
-    if [ -e "$RUN/dns.original" ]; then
-        if [ -e "$DNS_FRAGMENT" ] || [ -L "$DNS_FRAGMENT" ]; then safe_remove "$DNS_FRAGMENT" || return 1; fi
+    local changed=0 managed=0 tmp
+    if [ -e "$DNS_FRAGMENT" ] || [ -L "$DNS_FRAGMENT" ]; then
+        regular_artifact "$DNS_FRAGMENT" || return 1
+        if grep -Fq '# Managed by campus-dualwan.' "$DNS_FRAGMENT"; then
+            managed=1
+            if [ -e "$RUN/dns.original" ]; then
+                regular_artifact "$RUN/dns.original" || return 1
+                tmp="${DNS_FRAGMENT}.restore"
+                private_copy "$RUN/dns.original" "$tmp" || return 1
+                chmod 644 "$tmp" || { safe_remove "$tmp"; return 1; }
+                safe_replace "$tmp" "$DNS_FRAGMENT" || { safe_remove "$tmp" 2>/dev/null || :; return 1; }
+                safe_remove "$RUN/dns.original" || return 1
+            else
+                safe_remove "$DNS_FRAGMENT" || return 1
+            fi
+            changed=1
+        fi
+    fi
+    if [ "$managed" = 0 ] && [ ! -e "$DNS_FRAGMENT" ] && [ -e "$RUN/dns.original" ]; then
         private_copy "$RUN/dns.original" "$DNS_FRAGMENT" || return 1
         chmod 644 "$DNS_FRAGMENT" || return 1
-        safe_remove "$RUN/dns.original"
-        return $?
+        safe_remove "$RUN/dns.original" || return 1
+        changed=1
+    elif [ "$managed" = 1 ]; then
+        safe_remove "$RUN/dns.original" 2>/dev/null || :
     fi
-    [ -e "$DNS_FRAGMENT" ] || [ -L "$DNS_FRAGMENT" ] || return 0
-    regular_artifact "$DNS_FRAGMENT" || return 1
-    grep -Fq '# Managed by campus-dualwan.' "$DNS_FRAGMENT" || return 0
-    safe_remove "$DNS_FRAGMENT"
+    [ "$changed" = 1 ] || return 0
+    [ ! -x /etc/init.d/dnsmasq ] || /etc/init.d/dnsmasq reload >/dev/null 2>&1
+}
+f50_gateway_online() {
+    local d gw state
+    d=$(device "$f4") || return 1
+    gw=$(gateway4 "$d") || gw=192.168.0.1
+    state=$(cat "$MWRUN/iface_state/$f4" 2>/dev/null)
+    [ "$state" != offline ] || return 1
+    ip -4 route get "$gw" oif "$d" >/dev/null 2>&1 || return 1
+    if command -v ping >/dev/null 2>&1; then
+        ping -I "$d" -c 1 -W 1 "$gw" >/dev/null 2>&1 || return 1
+    fi
+    return 0
 }
 dns_failover_apply() {
-    [ "$dns_failover" = 1 ] || { dns_failover_remove; return 0; }
+    if [ "$dns_failover" != 1 ] || f50_gateway_online; then
+        dns_failover_remove
+        return $?
+    fi
     command -v dnsmasq >/dev/null 2>&1 || return 0
     [ -d "${DNS_FRAGMENT%/*}" ] || mkdir -p "${DNS_FRAGMENT%/*}" || return 1
     if [ -e "$DNS_FRAGMENT" ] || [ -L "$DNS_FRAGMENT" ]; then
         regular_artifact "$DNS_FRAGMENT" || return 1
         if ! grep -Fq '# Managed by campus-dualwan.' "$DNS_FRAGMENT"; then
-            [ -e "$RUN/dns.original" ] || private_copy "$DNS_FRAGMENT" "$RUN/dns.original" || return 1
+            note '发现用户自有 DNS 片段，未覆盖；请保留原 DNS 设计' || return 1
+            return 0
         fi
     fi
     local tmp="${DNS_FRAGMENT}.new"
@@ -1322,8 +1432,13 @@ dns_failover_apply() {
 server=223.5.5.5
 server=1.1.1.1
 EOF
+    chmod 644 "$tmp" || return 1
+    if [ -e "$DNS_FRAGMENT" ] && cmp -s "$tmp" "$DNS_FRAGMENT"; then
+        safe_remove "$tmp"
+        return 0
+    fi
     safe_replace "$tmp" "$DNS_FRAGMENT" || return 1
-    if [ -x /etc/init.d/dnsmasq ]; then /etc/init.d/dnsmasq reload >/dev/null 2>&1 || note 'DNS 容灾片段已写入，dnsmasq reload 未确认'; fi
+    [ ! -x /etc/init.d/dnsmasq ] || /etc/init.d/dnsmasq reload >/dev/null 2>&1
 }
 uses_campus() {
     wants "$m4" campus || wants "$m6" campus || device_rule_uses campus
@@ -1352,7 +1467,7 @@ guarded_login() { rpc_guarded guarded_login_inner; }
 rpc_idle_inner() { flock -s -n 8; }
 rpc_idle() { rpc_guarded rpc_idle_inner; }
 publish_health_inner() {
-    local portal=${1:-0} target=offline current dev action now delay elapsed
+    local portal=${1:-0} target=offline current dev action now delay elapsed fresh=0
     flock -s -n 8 && same_generation "$generation" || return 0
     if [ "$attempted" = 1 ] && [ "$rc" != 0 ]; then
         now=$(cut -d. -f1 /proc/uptime)
@@ -1365,19 +1480,26 @@ publish_health_inner() {
     fi
     now=$(cut -d. -f1 /proc/uptime); case "$now" in ''|*[!0-9]*) now=0;; esac
     current=$(cat "$MWRUN/iface_state/$c4" 2>/dev/null)
+    [ -s "$RUN/health" ] || fresh=1
     health_load
-    if [ "$health_since" = 0 ] || { [ -n "$current" ] && [ "$health_state" != "$current" ]; }; then
-        health_state=${current:-offline}; health_since=$now
-        # A cold start is already offline. It still requires the configured
-        # successful TLS samples, without an extra 60-second startup wait.
-        [ "$health_state" = offline ] && health_since=$((now-min_hold_sec))
+    if [ "$health_since" = 0 ]; then
+        if [ "$fresh" = 1 ]; then
+            # mwan3 may publish online during ifup before the first TLS probe.
+            # Keep the new generation offline until the authenticated probe
+            # reaches the configured recovery threshold.
+            health_state=offline; health_since=$now
+        else
+            health_state=${current:-offline}; health_since=$now
+        fi
+    elif [ -n "$current" ] && [ "$health_state" != "$current" ]; then
+        health_state=$current; health_since=$now
     fi
     case "$rc" in
         0)
             authstate '外网 HTTPS 验证通过'; health_fail=0; health_success=$((health_success+1))
             elapsed=$((now-health_since)); [ "$elapsed" -lt 0 ] && elapsed=0
             if [ "$current" = online ] || { [ "$health_success" -ge "$up_threshold" ] && [ "$elapsed" -ge "$min_hold_sec" ]; }; then target=online; fi
-            safe_remove_all "$RUN/retry" "$RUN/backoff";;
+            safe_remove_all "$RUN/retry" "$RUN/backoff" "$RUN/health_retry";;
         10) if [ "$waiting" = 1 ]; then authstate '需要线路 A 认证，等待重试'; else authstate '需要线路 A 认证'; fi;;
         12) authstate '认证未通过，已延后重试';;
         13) authstate '凭据、配置或认证页不匹配';;
@@ -1392,7 +1514,7 @@ publish_health_inner() {
         else
             health_fail=$((health_fail+1)); elapsed=$((now-health_since)); [ "$elapsed" -lt 0 ] && elapsed=0
             [ "$current" = online ] && target=online
-            [ "$health_fail" -ge "$down_threshold" ] && [ "$elapsed" -ge "$min_hold_sec" ] && target=offline
+            [ "$health_fail" -ge "$down_threshold" ] && target=offline
             [ "$current" = offline ] && target=offline
         fi
     fi
@@ -1401,10 +1523,15 @@ publish_health_inner() {
     # because health_since still belonged to the previous state.
     [ "$target" = "$health_state" ] || health_since=$now
     health_state=$target; health_save || return 1
+    if [ "$rc" != 0 ] && [ "$portal" != 1 ] && [ "$target" != offline ]; then
+        printf '%s\n' "$((now+4))" | private_write "$RUN/health_retry" || return 1
+    elif [ "$target" = offline ]; then
+        safe_remove "$RUN/health_retry"
+    fi
     [ -n "$current" ] && [ "$current" != "$target" ] || return 0
     dev=$(l3 "$c4"); devname "$dev" || return 0
     [ "$target" = online ] && action=connected || action=disconnected
-    conntrack_flush_iface campus
+    [ "$current" = online ] && [ "$target" = offline ] && conntrack_flush_iface campus
     dns_failover_apply || note 'DNS 容灾片段未能随线路状态更新'
     ACTION=$action INTERFACE=$c4 DEVICE=$dev sh "$HOOK" >/dev/null 2>&1
 }
@@ -1430,16 +1557,10 @@ quarantine_mark() {
     return 1
 }
 quarantine_file() {
-    local lan=$1 f50=$2
-    # Keep the LAN and router control plane alive. Only the currently identified
-    # F50 egress is isolated while its USB identity is unresolved.
-    printf '# quarantine %s %s\n' "$lan" "${f50:-unknown}"
-    printf 'table inet campus_dualwan {\n chain cdw_quarantine {\n'
-    printf ' type filter hook forward priority -5; policy accept;\n'
-    if devname "$f50" && [ "$f50" != "$lan" ]; then
-        printf ' iifname "%s" oifname "%s" counter drop\n' "$lan" "$f50"
-    fi
-    printf ' }\n}\n'
+    local oldld=$ld oldcd=$cd4 oldfd=$fd4
+    ld=$1; cd4=$(device "$c4" 2>/dev/null); fd4=$2
+    guard_file quarantine
+    ld=$oldld; cd4=$oldcd; fd4=$oldfd
 }
 quarantine_identity() {
     local lan=$1 f50=$2 oldfd
@@ -1499,28 +1620,33 @@ quarantine_identity() {
 
 usb_device_like() {
     case "$1" in usb*|wwan*|enx*) return 0;; esac
-    [ -r "/sys/class/net/$1/device/uevent" ] && grep -Eiq 'usb|cdc[_-]ncm|wwan' "/sys/class/net/$1/device/uevent"
+    [ -e "/sys/class/net/$1/device" ] || return 1
+    grep -Eiq 'usb|cdc[_-](ether|ncm)|wwan' "/sys/class/net/$1/device/uevent" "/sys/class/net/$1/device/driver/uevent" 2>/dev/null
 }
 try_rebind_f50() {
-    local ld=$1 cd=$2 fd=$3 oldfd now retry
-    oldfd=$(sed -n 's/^# active [^ ]* [^ ]* \([^ ]*\).*$/\1/p' "$RUN/guard" 2>/dev/null)
-    [ -n "$oldfd" ] && [ "$fd" != "$oldfd" ] || return 1
-    usb_device_like "$fd" || return 1
+    local newld=$1 newcd=$2 newfd=$3 oldld oldcd oldfd now retry line
+    line=$(grep -E '^# (active|quarantine) ' "$RUN/guard" "$RUN/guard.live" 2>/dev/null | sed -n '1p')
+    line=${line#*:}
+    set -- $line
+    oldld=$3; oldcd=$4; oldfd=$5
+    [ -n "$oldfd" ] && [ "$newld" = "$oldld" ] && [ "$newcd" = "$oldcd" ] || return 1
+    [ "$newfd" != "$oldfd" ] || return 1
+    if ! usb_device_like "$newfd" && [ "$newfd" != "$oldfd" ]; then return 1; fi
     now=$(cut -d. -f1 /proc/uptime); case "$now" in ''|*[!0-9]*) now=0;; esac
     retry=$(cat "$RUN/rebind_until" 2>/dev/null); case "$retry" in ''|*[!0-9]*) retry=0;; esac
     [ "$now" -ge "$retry" ] || return 1
     printf '%s\n' "$((now+60))" | private_write "$RUN/rebind_until" || return 1
-    cd4=$cd; fd4=$fd; ld=$ld
+    ld=$newld; cd4=$newcd; fd4=$newfd
     # The logical interface and the USB characteristic are already checked by
     # the active generation. A transient DHCP/zone query must not turn a valid
     # re-enumeration into a whole-house quarantine.
     if ! bind4 "$f4" f50 >/dev/null 2>&1; then
-        [ "$fd" != "$ld" ] && [ "$fd" != "$cd" ] || return 1
+        [ "$newfd" != "$newld" ] && [ "$newfd" != "$newcd" ] || return 1
     fi
     guard_file active | private_write "$RUN/rebind.guard" && guard_set "$RUN/rebind.guard" || return 1
     safe_remove "$RUN/rebind.guard" || return 1
     safe_remove_all "$RUN/identity_fault" "$RUN/quarantine"
-    note "F50 USB 网卡已自动重新绑定为 $fd，已安全重应用"
+    note "F50 USB 网卡已自动重新绑定为 $newfd，已安全重应用"
     return 0
 }
 
@@ -1549,7 +1675,7 @@ refresh_guard() {
     guard_file active | private_write "$RUN/renew.guard" && guard_set "$RUN/renew.guard"
 }
 tick_inner() {
-    local manual=0 rc now retry generation attempted=0 waiting=0 portal=0
+    local manual=0 rc now retry generation attempted=0 waiting=0 portal=0 quota_ok=1
     exec 7>>"$RUN/probe.lock" || return 0
     flock -x -n 7 && flock -s -n 8 || return 0
     options
@@ -1571,14 +1697,24 @@ tick_inner() {
     # exact generation, including when a slow probe overlaps a mode change.
     flock -u 8 || return 1
     if ! quota_prepare; then
+        quota_ok=0
         note '流量限额状态无法保存，暂不执行限额切换'
-        return 0
     fi
     watch_f50_health
-    if [ "$QUOTA_CHANGED" = 1 ]; then
+    if [ "$quota_ok" = 1 ] && { [ "$QUOTA_CHANGED" = 1 ] || [ "$q_pending_switch" = 1 ]; }; then
         if [ "$quota_auto" = 1 ]; then
+            q_pending_switch=1
+            quota_save 1 >/dev/null 2>&1 || :
             note '流量限额已变化，正在切换新连接出口'
-            "$0" apply >/dev/null 2>&1 || note '流量限额切换失败，保留当前出口并等待下次检查'
+            if "$0" apply >/dev/null 2>&1; then
+                q_pending_switch=0
+                quota_save 1 >/dev/null 2>&1 || :
+            else
+                note '流量限额切换失败，保留当前出口并等待下次检查'
+            fi
+        else
+            q_pending_switch=0
+            quota_save 1 >/dev/null 2>&1 || :
         fi
         return 0
     fi
@@ -1659,12 +1795,12 @@ probe_ping6() {
     fi
 }
 probe_exit_ip() {
-    local family=$1 device=$2 endpoint body candidate ip_family endpoints
+    local family=$1 iface=$2 device=$3 endpoint body candidate ip_family endpoints
     PROBE_EXIT_IP=''
     command -v curl >/dev/null 2>&1 || return 0
-    if [ "$family" = 4 ]; then ip_family=-4; endpoints='api.ipify.org ifconfig.me/ip myip.ipip.net'; else ip_family=-6; endpoints='api6.ipify.org ifconfig.me/ip myip.ipip.net'; fi
+    if [ "$family" = 4 ]; then ip_family=-4; endpoints='myip.ipip.net api.ipify.org ifconfig.me/ip'; else ip_family=-6; endpoints='myip.ipip.net api6.ipify.org ifconfig.me/ip'; fi
     for endpoint in $endpoints; do
-        body=$(curl -fsS "$ip_family" --interface "$device" --connect-timeout 2 --max-time 4 "https://$endpoint" 2>/dev/null) || continue
+        body=$(mwan3 use "$iface" curl -q --noproxy '*' -fsS "$ip_family" --interface "if!$device" --connect-timeout 2 --max-time 4 "https://$endpoint" 2>/dev/null) || continue
         candidate=$(printf '%s' "$body" | sed 's/[[:space:]]//g')
         if [ "$family" = 4 ]; then
             if printf '%s' "$candidate" | grep -Eq '^[0-9]+([.][0-9]+){3}$'; then PROBE_EXIT_IP=$candidate; return 0; fi
@@ -1728,31 +1864,70 @@ probe_one() {
     fi
     [ -n "$latency" ] || { PROBE_STATUS=error; PROBE_DETAIL='ping returned no measurable latency'; return 0; }
     PROBE_STATUS=online; PROBE_LATENCY=$latency; PROBE_DETAIL='measured successfully'
-    probe_exit_ip "$family" "$d"
+    probe_exit_ip "$family" "$iface" "$d"
 }
+probe_worker() {
+    local role=$1 family=$2 iface=$3 target=$4 file
+    case "$role:$family" in campus:4) file=$RUN/probe.campus4;; campus:6) file=$RUN/probe.campus6;; f50:4) file=$RUN/probe.f504;; f50:6) file=$RUN/probe.f506;; *) return 1;; esac
+    probe_one "$family" "$iface" "$target"
+    {
+        printf 'status=%s\n' "$PROBE_STATUS"
+        printf 'device=%s\n' "$PROBE_DEVICE"
+        printf 'target=%s\n' "$target"
+        printf 'detail=%s\n' "$PROBE_DETAIL"
+        printf 'latency=%s\n' "$PROBE_LATENCY"
+        printf 'exit_ip=%s\n' "$PROBE_EXIT_IP"
+    } | private_write "$file"
+}
+probe_field() { sed -n "s/^$1=//p" "$2" 2>/dev/null | head -n 1; }
 probe_line() {
-    local role=$1 iface4=$2 iface6=$3
+    local role=$1 file4 file6 status device target detail latency exit_ip
+    [ "$role" = campus ] && file4=$RUN/probe.campus4 || file4=$RUN/probe.f504
+    [ "$role" = campus ] && file6=$RUN/probe.campus6 || file6=$RUN/probe.f506
     json_add_object "$role"
-    probe_one 4 "$iface4" 223.5.5.5
-    json_add_object ipv4; probe_result "$PROBE_STATUS" "$PROBE_DEVICE" 223.5.5.5 "$PROBE_DETAIL" "$PROBE_LATENCY" "$PROBE_EXIT_IP"; json_close_object
-    probe_one 6 "$iface6" 2400:3200::1
-    json_add_object ipv6; probe_result "$PROBE_STATUS" "$PROBE_DEVICE" 2400:3200::1 "$PROBE_DETAIL" "$PROBE_LATENCY" "$PROBE_EXIT_IP"; json_close_object
+    for family in 4 6; do
+        [ "$family" = 4 ] && file=$file4 || file=$file6
+        [ "$family" = 4 ] && target=223.5.5.5 || target=2400:3200::1
+        status=$(probe_field status "$file"); device=$(probe_field device "$file")
+        detail=$(probe_field detail "$file"); latency=$(probe_field latency "$file"); exit_ip=$(probe_field exit_ip "$file")
+        [ -n "$status" ] || { status=unready; device=''; detail='probe timed out'; latency=''; exit_ip=''; }
+        [ "$family" = 4 ] && json_add_object ipv4 || json_add_object ipv6
+        probe_result "$status" "$device" "$target" "$detail" "$latency" "$exit_ip"
+        json_close_object
+    done
     json_close_object
 }
 probe_json() {
     options
     PROBE_TIME=$(date '+%Y-%m-%d %H:%M:%S')
+    safe_remove_all "$RUN/probe.campus4" "$RUN/probe.campus6" "$RUN/probe.f504" "$RUN/probe.f506"
+    probe_worker campus 4 "$c4" 223.5.5.5 & p1=$!
+    probe_worker campus 6 "$c6" 2400:3200::1 & p2=$!
+    probe_worker f50 4 "$f4" 223.5.5.5 & p3=$!
+    probe_worker f50 6 "$f6" 2400:3200::1 & p4=$!
+    local deadline now ready=0
+    now=$(cut -d. -f1 /proc/uptime); case "$now" in ''|*[!0-9]*) now=0;; esac
+    deadline=$((now+25))
+    while [ "$ready" = 0 ]; do
+        [ -f "$RUN/probe.campus4" ] && [ -f "$RUN/probe.campus6" ] &&
+            [ -f "$RUN/probe.f504" ] && [ -f "$RUN/probe.f506" ] && ready=1 && break
+        now=$(cut -d. -f1 /proc/uptime); case "$now" in ''|*[!0-9]*) now=$deadline;; esac
+        [ "$now" -ge "$deadline" ] && break
+        sleep 1
+    done
+    [ "$ready" = 1 ] || { kill "$p1" "$p2" "$p3" "$p4" 2>/dev/null || :; }
+    wait "$p1" 2>/dev/null || :; wait "$p2" 2>/dev/null || :
+    wait "$p3" 2>/dev/null || :; wait "$p4" 2>/dev/null || :
     . /usr/share/libubox/jshn.sh
-    json_init
-    json_add_string measured_at "$PROBE_TIME"
-    probe_line campus "$c4" "$c6"
-    probe_line f50 "$f4" "$f6"
+    json_init; json_add_string measured_at "$PROBE_TIME"
+    probe_line campus; probe_line f50
     json_dump
+    safe_remove_all "$RUN/probe.campus4" "$RUN/probe.campus6" "$RUN/probe.f504" "$RUN/probe.f506"
 }
 status_json() {
     run_artifacts_safe || return 1
     options
-    local v4='未托管' v6='未托管' a detail updated checked='' campus f50 managed=0
+    local v4='未托管' v6='未托管' a detail updated checked='' campus f50 managed=0 month_free_total month_cap_total
     detail=$(cat "$RUN/detail" 2>/dev/null)
     if [ "$enabled" = 1 ]; then
         if [ -e "$RUN/identity_fault" ]; then
@@ -1806,7 +1981,9 @@ status_json() {
     json_add_string campus_limit_mb "${qcm:-0}"; json_add_string f50_limit_mb "${qfm:-0}"
     json_add_string campus_used_mb "$(quota_mb "$q_campus_used")"; json_add_string f50_used_mb "$(quota_mb "$q_f50_used")"
     json_add_string campus_month_used_mb "$(quota_mb "$q_campus_month_used")"; json_add_string f50_month_used_mb "$(quota_mb "$q_f50_month_used")"
-    json_add_string month_used_mb "$(quota_mb "$q_month_used")"; json_add_string month_free_mb "${qmonth_free:-0}"; json_add_string month_cap_mb "${qmonth_cap:-0}"
+    month_free_total=${qmonth_free:-0}
+    month_cap_total=${qmonth_cap:-0}
+    json_add_string month_used_mb "$(quota_mb "$q_month_used")"; json_add_string month_free_mb "$month_free_total"; json_add_string month_cap_mb "$month_cap_total"
     json_add_string direction "$quota_direction"
     if [ "$QUOTA_INVALID" = 1 ]; then q_campus_status='状态无效'; q_f50_status='状态无效'
     else q_campus_status="$([ "$q_campus_exhausted" = 1 ] && echo 已达限额 || echo 使用中)"; q_f50_status="$([ "$q_f50_exhausted" = 1 ] && echo 已达限额 || echo 使用中)"; fi
@@ -1829,7 +2006,7 @@ stop_locked() {
     restore_locked
 }
 run_service() {
-    local now next=0 gap ok=0 recover=0
+    local now next=0 gap ok=0 recover=0 retry_at
     # Poll cheap tmpfs signals, not UCI. An apply always schedules a fresh
     # check even if the previous interval was an hour. It never forces login.
     while :; do
@@ -1869,9 +2046,12 @@ run_service() {
                 fi
                 if [ "$ok" = 0 ] && locked reconcile; then ok=1; fi
                 if [ "$ok" = 1 ]; then
-                    gap=$(cfg interval); number "$gap" 15 3600 || gap=15
+                    gap=$(cfg interval); number "$gap" 5 3600 || gap=5
                     tick
-                    next=$((now+gap))
+                    retry_at=$(cat "$RUN/health_retry" 2>/dev/null)
+                    case "$retry_at" in ''|*[!0-9]*) next=$((now+gap));; *)
+                        [ "$retry_at" -gt "$now" ] 2>/dev/null && next=$retry_at || next=$((now+gap));;
+                    esac
                 else next=$((now+60)); fi
             fi
         fi
@@ -1896,6 +2076,6 @@ case "${1-}" in
     tick) prep && tick;;
     run) prep && run_service;;
     stop) prep && locked stop_locked;;
-    quota-save) prep && options && quota_save 1;;
+    quota-save) prep && options && locked quota_save 1;;
     *) echo 'usage: campus-dualwan apply|status|probe|login|tick|quota-save|stop' >&2; exit 2;;
 esac

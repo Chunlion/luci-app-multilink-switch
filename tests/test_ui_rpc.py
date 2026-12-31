@@ -25,8 +25,8 @@ BASE = dict(enabled=True, auto_login=True, mode4='campus_first', mode6='disabled
             campus_iface='campus', f50_iface='wwan', campus_v6='', f50_v6='',
             campus_weight=1, f50_weight=1, campus_quota_mb=0, f50_quota_mb=0,
             quota_auto_switch=True, quota_direction='rx', quota_month_free_mb=204800,
-            quota_month_cap_mb=409600, flush_conntrack_on_switch=True, down_threshold=3,
-            up_threshold=2, min_hold_sec=60, dns_failover=True, campus_allow_nets='172.18.3.3/32',
+		    quota_month_cap_mb=409600, flush_conntrack_on_switch=True,
+		    down_threshold=3, up_threshold=2, min_hold_sec=60, dns_failover=True, campus_allow_nets='172.18.3.3/32',
             interval=30, portal_ip='172.18.3.3', username='student',
             campus_name='校园网', f50_name='F50', device_rules=[])
 BACKEND = """#!/bin/sh
@@ -248,10 +248,11 @@ if (t('unknown') !== 'unknown') process.exit(3);
         view = VIEW.read_text()
         for token in ('getDevices', 'device_rules', 'cdw-device-settings', 'cdw-device-rule-list',
                       'Wi-Fi MAC', '设备更换 DHCP 地址后仍会跟随', '跟随全局策略',
-                      '当前没有已获取 IPv4 的连接 Wi-Fi 设备'):
+                      '当前没有可识别的 LAN 设备', '刷新设备', '未保存的规则已保留'):
             self.assertIn(token, view)
         rpc = APP.read_text()
-        for token in ("'device_rules'", 'function devices()', 'function macAddress(s)', "assoclist '%J'", 'lc(station.mac)', 'mac:'):
+        for token in ("'device_rules'", 'function devices()', 'function macAddress(s)', "assoclist '%J'", 'lc(station.mac)',
+                      'uci -q show dhcp', 'ip neigh show dev br-lan', 'staticHosts'):
             self.assertIn(token, rpc)
         config = CONFIG.read_text()
         self.assertIn("option device_rules ''", config)
@@ -340,7 +341,7 @@ class NativeRpc(unittest.TestCase):
 
     def test_reject_and_restore_exact_bytes(self):
         before=self.conffile.read_bytes()
-        for opts in [dict(mode6='x'),dict(mode4='disabled'),dict(campus_weight=0),dict(interval=20),
+        for opts in [dict(mode6='x'),dict(mode4='disabled'),dict(campus_weight=0),dict(interval=4),
                      dict(campus_iface='lan'),dict(f50_iface='campus'),dict(campus_iface='ghost'),
                      dict(portal_ip='127.0.0.1'),dict(username='a\nb'),dict(extra='x')]:
             self.assertFalse(self.apply(**opts)['ok'],opts)
