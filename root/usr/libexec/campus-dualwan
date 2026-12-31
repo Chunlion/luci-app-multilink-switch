@@ -159,7 +159,7 @@ prep() {
 locked() (
     local left=5
     until flock -x -n 9; do
-        [ "$left" -gt 0 ] || { echo '正在应用另一项更改，请稍后再试' >&2; exit 1; }
+        [ "$left" -gt 0 ] || { echo '网络切换正在进行，请稍后再试' >&2; exit 1; }
         left=$((left-1))
         sleep 1
     done

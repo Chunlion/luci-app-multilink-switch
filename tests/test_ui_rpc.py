@@ -102,8 +102,8 @@ if (t('unknown') !== 'unknown') process.exit(3);
             '两条线路不能共用同一个接口。',
             '每条启用的 IPv4 和 IPv6 上联都需要独立的逻辑接口。',
             '请修正此字段。',
-            '保存并应用请求超时，结果未知。请点击“刷新状态”验证，或重试应用。',
-            '未收到路由器确认；请刷新页面核对设置，或重试应用。',
+            '网络正在切换，暂时无法确认结果。请保持连接，系统会自动重试，不要重复应用。',
+            '网络正在切换，暂时未收到路由器确认。请保持连接，系统会自动重试，不要重复应用。',
         )
         for copy in translated:
             self.assertIn(f"t('{copy}')", view)
@@ -135,9 +135,14 @@ if (t('unknown') !== 'unknown') process.exit(3);
         self.assertIn("verificationPending = true", view)
         self.assertIn("配置已提交，正在验证状态…", view)
         self.assertIn("已收到应用确认，状态刷新成功。", view)
-        self.assertIn("配置已提交，但状态验证失败。请点击“刷新状态”确认，或重试应用。", view)
-        self.assertIn("保存并应用请求超时，结果未知。请点击“刷新状态”验证，或重试应用。", view)
-        self.assertIn("未收到路由器确认；请刷新页面核对设置，或重试应用。", view)
+        self.assertIn("网络正在切换，暂时无法读取状态。请保持连接，系统会自动重试。", view)
+        self.assertIn("配置已提交，但状态仍未恢复。请稍后点击“刷新状态”，不要重复应用。", view)
+        self.assertIn("网络正在切换，暂时无法确认结果。请保持连接，系统会自动重试，不要重复应用。", view)
+        self.assertIn("网络正在切换，暂时未收到路由器确认。请保持连接，系统会自动重试，不要重复应用。", view)
+        self.assertIn('VERIFY_RETRIES = 3', view)
+        self.assertIn('function retryVerification()', view)
+        self.assertIn('refreshButton.disabled = actionBusy || refreshPending', view)
+        self.assertIn('probeButton.disabled = actionBusy || probePending', view)
         self.assertIn('refresh(true);', view)
 
     def test_scoped_acl_and_menu(self):
@@ -169,7 +174,7 @@ if (t('unknown') !== 'unknown') process.exit(3);
         self.assertIn('function addPoll()', view)
         self.assertIn('unload() {', view)
         self.assertIn('if (!force && (busy || actionInFlight))', view)
-        self.assertIn("busy || actionInFlight ? 'true' : 'false'", view)
+        self.assertIn("root.setAttribute('aria-busy', actionBusy ? 'true' : 'false')", view)
         self.assertIn("id:'cdw-message'", view)
         self.assertIn("refresh(true);", view)
         self.assertIn('STATUS_TIMEOUT_MS', view)

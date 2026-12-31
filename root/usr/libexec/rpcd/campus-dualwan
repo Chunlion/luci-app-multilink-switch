@@ -269,7 +269,7 @@ function cleanStage() {
 }
 function get() {
 	let guard=guardOpen('ae');
-	if (!guard || !guard.lock('sn')) return fail('正在应用设置，请稍后刷新页面。');
+	if (!guard || !guard.lock('sn')) return fail('网络切换正在进行，暂时无法读取设置，请稍后刷新页面。');
 	if (!privateConfig()) return fail('请确认插件配置属于 root，且仅 root 可读写。');
 	let u=cursor(), o=u.get_all(CFG,'main');
 	if (!o) return fail('缺少线路 A 插件的配置文件。');
@@ -326,7 +326,7 @@ function apply(req) {
 	// A kernel advisory lock is released even when rpcd times out. The
 	// marker tells the auth loop to avoid reading not-yet-accepted settings.
 	let guard=guardOpen('ae');
-	if (!guard || !guard.lock('xn')) return fail('另一个设置请求正在处理，请稍后再试。');
+	if (!guard || !guard.lock('xn')) return fail('上一项网络切换仍在进行，请等待状态恢复后刷新页面。');
 	let result, candidate, swapped=false;
 	try {
 		if (!clearRpcLock()) die('lock');

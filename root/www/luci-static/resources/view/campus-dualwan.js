@@ -8,7 +8,8 @@ const api = (method, params) => rpc.declare({
 });
 const getConfig = api('get'), getStatus = api('status'), getProbe = api('probe'), getDevices = api('devices');
 const applyConfig = api('apply', ['config', 'password_action', 'password', 'revision']), login = api('login');
-const STATUS_TIMEOUT_MS = 8000, PROBE_TIMEOUT_MS = 30000, ACTION_TIMEOUT_MS = 15000, PROBE_REFRESH_MS = 15 * 60 * 1000;
+const STATUS_TIMEOUT_MS = 8000, PROBE_TIMEOUT_MS = 30000, ACTION_TIMEOUT_MS = 15000,
+	VERIFY_RETRY_MS = 2000, VERIFY_RETRIES = 3, PROBE_REFRESH_MS = 15 * 60 * 1000;
 const VIEW_ASSET_VERSION = '0.1.0-r17';
 const DEFAULT_LINE_NAMES = {campus:'校园网', f50:'F50'};
 let activeCleanup = null;
@@ -108,7 +109,7 @@ return view.extend({
 		];
 		const controls = {}, states = {};
 		let busy = false, actionInFlight = false, dirty = false, revision = 0, savedRevision = loaded && loaded.revision;
-		let verificationPending = false, actionPhase = 'idle';
+		let verificationPending = false, applyResultUnknown = false, actionPhase = 'idle';
 		const refreshButton = el('button',{class:'cbi-button cbi-button-neutral',type:'button'},t('刷新状态'));
 		const probeButton = el('button',{class:'cbi-button cbi-button-action',type:'button'},t('测试线路延迟'));
 		const onboarding = el('details', {class:'cdw-onboarding'},
@@ -184,9 +185,15 @@ return view.extend({
 				});
 				Object.values(lineCards).forEach(({badge}) => { badge.textContent=t('暂无数据'); badge.setAttribute('data-state','unknown'); });
 				if (verificationPending) {
-					verificationPending = false;
-					setActionPhase('unknown');
-					notify(t('配置已提交，但状态验证失败。请点击“刷新状态”确认，或重试应用。'), true);
+					if (verificationAttempts < VERIFY_RETRIES) {
+						setActionPhase('verifying');
+						notify(t('网络正在切换，暂时无法读取状态。请保持连接，系统会自动重试。'), false);
+						retryVerification();
+					} else {
+						verificationPending = false;
+						setActionPhase('unknown');
+						notify(t(applyResultUnknown ? '网络切换结果仍未确认。请稍后点击“刷新状态”核对设置，不要重复应用。' : '配置已提交，但状态仍未恢复。请稍后点击“刷新状态”，不要重复应用。'), true);
+					}
 				}
 				return;
 			}
@@ -203,9 +210,18 @@ return view.extend({
 			const strategyMeta = typeof s.detail === 'string' && lineText(s.detail, lineNames) || t('已应用 · 仅管理 LAN 转发的新连接');
 			for (const k of ['v4','v6']) strategyCards[k].meta.textContent = strategyMeta + (s.updated ? t(' · 读取时间 · ') + s.updated : '');
 			if (verificationPending) {
+				const resultUnknown = applyResultUnknown;
 				verificationPending = false;
-				setActionPhase('success');
-				notify(t('已收到应用确认，状态刷新成功。'), false);
+				applyResultUnknown = false;
+				verificationAttempts = 0;
+				if (verificationTimer) { clearTimeout(verificationTimer); verificationTimer = null; }
+				if (resultUnknown) {
+					setActionPhase('unknown');
+					notify(t('网络已恢复，但保存结果仍未确认。请点击“刷新状态”核对设置。'), true);
+				} else {
+					setActionPhase('success');
+					notify(t('已收到应用确认，状态刷新成功。'), false);
+				}
 			}
 			const q = s.quota;
 			if (!q) quotaSummary.textContent = t('流量限额状态等待读取。');
@@ -241,6 +257,7 @@ return view.extend({
 		}
 		let refreshPending = false, pendingRefresh = null, needsRefresh = false;
 		let disposed = false, pollEntry = null, seenConnected = false, probePending = false, probeNeedsRefresh = false, probeTimer = null;
+		let verificationTimer = null, verificationAttempts = 0;
 		let onVisibilityChange = null, onFocus = null, onBeforeUnload = null;
 		let beforeUnloadAttached = false;
 		onBeforeUnload = ro ? null : event => {
@@ -292,6 +309,7 @@ return view.extend({
 				pollEntry = null;
 			}
 			if (probeTimer) { clearInterval(probeTimer); probeTimer = null; }
+			if (verificationTimer) { clearTimeout(verificationTimer); verificationTimer = null; }
 			if (stylesheet.parentNode) stylesheet.parentNode.removeChild(stylesheet);
 			if (activeCleanup === cleanup) activeCleanup = null;
 		};
@@ -306,8 +324,21 @@ return view.extend({
 			catch (error) { showProbe({ok:false,error:isTimeout(error) ? t('线路测试超时。') : t('没有收到线路测试结果。')}); }
 			finally {
 				probePending = false;
-				if (!disposed && manual) { probeButton.disabled = false; probeButton.textContent = t('测试线路延迟'); }
+				if (!disposed && manual) {
+					probeButton.disabled = busy || actionInFlight;
+					probeButton.textContent = t('测试线路延迟');
+				}
 			}
+		}
+		// A route switch can drop the management request while the backend keeps applying.
+		function retryVerification() {
+			if (disposed || !verificationPending || verificationAttempts >= VERIFY_RETRIES) return;
+			if (verificationTimer) clearTimeout(verificationTimer);
+			verificationAttempts += 1;
+			verificationTimer = setTimeout(() => {
+				verificationTimer = null;
+				refreshWhenVisible();
+			}, VERIFY_RETRY_MS);
 		}
 		function refresh(force) {
 			if (disposed || isDetached()) {
@@ -336,7 +367,7 @@ return view.extend({
 					if (!isLive(n)) return;
 					refreshPending = false;
 					pendingRefresh = null;
-					refreshButton.disabled = false;
+					refreshButton.disabled = busy || actionInFlight;
 					if (needsRefresh && !busy && !actionInFlight && !(typeof document !== 'undefined' && document.hidden)) {
 						needsRefresh = false;
 						refresh(true);
@@ -556,9 +587,12 @@ return view.extend({
 			return key === 'device_rules' ? JSON.stringify(value || []) === JSON.stringify(saved || []) : value === saved;
 		}
 		function sync() {
-			box.disabled = busy || actionInFlight || ro;
+			const actionBusy = busy || actionInFlight;
+			box.disabled = actionBusy || ro;
 			box.setAttribute('aria-disabled', box.disabled ? 'true' : 'false');
-			root.setAttribute('aria-busy', busy || actionInFlight ? 'true' : 'false');
+			root.setAttribute('aria-busy', actionBusy ? 'true' : 'false');
+			refreshButton.disabled = actionBusy || refreshPending;
+			probeButton.disabled = actionBusy || probePending;
 			dirtyBanner.hidden = !dirty;
 			dirtyBanner.setAttribute('aria-hidden', dirty ? 'false' : 'true');
 			const enabled = controls.enabled.checked;
@@ -594,11 +628,11 @@ return view.extend({
 				if (!v6.disabled) used.push(v6.value);
 			}
 			const interfacesReady = !!cfg.campus_iface && !!cfg.f50_iface && cfg.campus_iface !== cfg.f50_iface;
-			loginButton.disabled = actionInFlight || dirty || !enabled || !interfacesReady || (cfg.mode4 === 'f50' && !wants6('campus'));
-			const loginReason = actionInFlight ? t('认证请求进行中…') : dirty ? t('请先保存当前配置。') : !enabled ? t('请先启用双线路管理。') : !cfg.campus_iface || !cfg.f50_iface ? t('请先选择线路 A 和线路 B 两条上联接口。') : !interfacesReady ? t('线路 A 和线路 B 不能使用同一个接口。') : (cfg.mode4 === 'f50' && !wants6('campus')) ? t('当前只使用线路 B。选择包含线路 A 的出口策略并保存后，才能手动认证。') : '';
+			loginButton.disabled = actionBusy || verificationPending || dirty || !enabled || !interfacesReady || (cfg.mode4 === 'f50' && !wants6('campus'));
+			const loginReason = actionBusy ? t('认证请求进行中…') : verificationPending ? t('正在确认网络切换结果，请稍候。') : dirty ? t('请先保存当前配置。') : !enabled ? t('请先启用双线路管理。') : !cfg.campus_iface || !cfg.f50_iface ? t('请先选择线路 A 和线路 B 两条上联接口。') : !interfacesReady ? t('线路 A 和线路 B 不能使用同一个接口。') : (cfg.mode4 === 'f50' && !wants6('campus')) ? t('当前只使用线路 B。选择包含线路 A 的出口策略并保存后，才能手动认证。') : '';
 			if (loginReason) { loginHint.textContent = loginReason; loginHint.removeAttribute('hidden'); } else { loginHint.textContent = ''; loginHint.setAttribute('hidden', 'true'); }
-			undo.disabled = actionInFlight || !dirty;
-			save.disabled = actionInFlight || (!dirty && !enabled);
+			undo.disabled = actionBusy || verificationPending || !dirty;
+			save.disabled = actionBusy || verificationPending || (!dirty && !enabled);
 			save.textContent = busy ? t('正在应用…') : dirty || !enabled ? t('保存并应用') : t('重新应用');
 		}
 		undo.addEventListener('click', () => {
@@ -677,16 +711,21 @@ return view.extend({
 				Object.assign(c,cfg); deviceRows.forEach(row => { row.initialLine = row.line.value; }); pw.value = ''; forget.checked = false; dirty = false;
 				pw.placeholder = c.has_password ? t('已保存；留空不修改') : t('未设置');
 				verificationPending = true;
+				applyResultUnknown = false;
+				verificationAttempts = 0;
 				setActionPhase('verifying');
 				notify(t('配置已提交，正在验证状态…'),false); busy = false; sync();
 				refresh(true);
 			} catch (error) {
 				if (!isLive(actionRevision)) return;
-				verificationPending = false;
-				setActionPhase('unknown');
+				verificationPending = true;
+				applyResultUnknown = true;
+				verificationAttempts = 0;
+				setActionPhase('verifying');
 				if (isTimeout(error))
-					notify(t('保存并应用请求超时，结果未知。请点击“刷新状态”验证，或重试应用。'), true);
-				else notify(t('未收到路由器确认；请刷新页面核对设置，或重试应用。'), true);
+					notify(t('网络正在切换，暂时无法确认结果。请保持连接，系统会自动重试，不要重复应用。'), false);
+				else notify(t('网络正在切换，暂时未收到路由器确认。请保持连接，系统会自动重试，不要重复应用。'), false);
+				retryVerification();
 			}
 			finally {
 				if (!isLive(actionRevision)) return;
