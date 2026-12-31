@@ -6,3 +6,10 @@
 - **做了什么**：更新线路切换、conntrack 选择性清理、校园网探活防抖与冷启动门控、Fake-IP fallback/DNS 容灾、RX 默认的日/月限额与延迟落盘、USB 网卡改名自愈和 F50 单侧隔离。同步更新 UCI 配置、LuCI/RPC、README、构建脚本及测试。
 - **怎么实现**：保留原有合计月度限额口径并补充两条线路的本月累计展示，运行态限额写入 tmpfs，落盘沿用原子写入和周期/阈值触发。隔离规则只阻断异常 F50 出口，conntrack 按出口 mark 分族清理，Fake-IP 策略以 F50 为首选并带校园网 fallback。
 - **验证结果**：PASS：`sh -n root/usr/libexec/campus-dualwan`；`PYTHONPATH=tests python3 -m unittest -v tests.test_new_features`（68 项）；`PYTHONPATH=tests python3 -m unittest discover -s tests -q`（704 项通过，40 项跳过，1 项既有 expected failure）。未在 R3G 实机部署验证。
+
+## 2026-12-31 17:27 (UTC+8) | 拆分 campus-dualwan 控制器
+- **执行者**：Codex
+- **提出方与背景**：用户要求在 `1469ca2` 基础上进行纯结构重构，降低单文件入口复杂度并按模块整理测试，不改变 CLI、RPCD、init.d 或业务行为。
+- **做了什么**：将 `root/usr/libexec/campus-dualwan` 收敛为环境初始化、库加载、事务入口和子命令分发，新增 `root/usr/lib/campus-dualwan/common.sh`、`quota.sh`、`mwan3.sh`、`guard.sh`、`network.sh`、`probe.sh`。新增并整理 `test_quota.py`、`test_dns_conntrack.py`、`test_guard_rebind.py`，同步让静态契约测试读取入口和模块合并源码，并更新打包检查。
+- **怎么实现**：入口按 `common → quota → mwan3 → guard → network → probe` 顺序加载库文件，宿主单测通过 `CAMPUS_DUALWAN_LIBDIR` 使用工作区库副本，原有路径替换和安全夹具保持有效。六个库文件保持 POSIX `sh` 语法和 0644 打包权限，未新增依赖。
+- **验证结果**：PASS：入口与六个库 `sh -n`；模块定向测试 19 项；静态契约测试 21 项；全量 `PYTHONPATH=tests python3 -m unittest discover -s tests -q`（655 项通过，40 项跳过，1 项既有 expected failure）。未在 R3G 实机部署验证。

@@ -24,7 +24,15 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "root/usr/libexec/campus-dualwan"
+LIBDIR = ROOT / "root/usr/lib/campus-dualwan"
 ROOTFS = os.environ.get("OPENWRT_ROOTFS")
+
+
+def controller_source() -> str:
+    return "\n".join(
+        [SCRIPT.read_text(encoding="utf-8")]
+        + [path.read_text(encoding="utf-8") for path in sorted(LIBDIR.glob("*.sh"))]
+    )
 
 
 def _shell_function(source: str, name: str) -> str:
@@ -63,7 +71,7 @@ def _shell_function(source: str, name: str) -> str:
 
 class PutconfigContract(unittest.TestCase):
     def test_putconfig_publishes_through_no_follow_helpers(self):
-        source = SCRIPT.read_text(encoding="utf-8")
+        source = controller_source()
         body = _shell_function(source, "putconfig")
         tokens = shlex.split(body, comments=False, posix=True)
 
@@ -87,7 +95,7 @@ class PutconfigContract(unittest.TestCase):
         )
 
     def test_putconfig_validates_stage_before_publish(self):
-        source = SCRIPT.read_text(encoding="utf-8")
+        source = controller_source()
         body = _shell_function(source, "putconfig")
         tokens = shlex.split(body, comments=False, posix=True)
         helpers = {"private_copy", "private_write", "safe_replace", "safe_remove"}

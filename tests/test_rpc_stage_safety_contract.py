@@ -16,6 +16,14 @@ import unittest
 PROJ = Path(__file__).resolve().parents[1]
 RPCD = PROJ / "root/usr/libexec/rpcd/campus-dualwan"
 CONTROLLER = PROJ / "root/usr/libexec/campus-dualwan"
+LIBDIR = PROJ / "root/usr/lib/campus-dualwan"
+
+
+def controller_source() -> str:
+    return "\n".join(
+        [CONTROLLER.read_text(encoding="utf-8")]
+        + [path.read_text(encoding="utf-8") for path in sorted(LIBDIR.glob("*.sh"))]
+    )
 
 
 def _ucode_function(source: str, name: str) -> str:
@@ -120,7 +128,7 @@ class RpcStageSafetyContract(unittest.TestCase):
 
 class ControllerRunTempSafetyContract(unittest.TestCase):
     def test_run_root_rejects_symlink_and_non_directory(self):
-        source = CONTROLLER.read_text(encoding="utf-8")
+        source = controller_source()
         prep = _shell_function(source, "prep")
 
         self.assertRegex(prep, r"\[\s*-d\s+['\"]?\$RUN['\"]?\s*\]")
@@ -132,7 +140,7 @@ class ControllerRunTempSafetyContract(unittest.TestCase):
         )
 
     def test_run_temp_writers_use_no_follow_and_single_link_checks(self):
-        source = CONTROLLER.read_text(encoding="utf-8")
+        source = controller_source()
 
         # regular_artifact already documents the desired post-write proof:
         # regular, non-symlink, single-link. It must also be applied to RUN
@@ -160,7 +168,7 @@ class ControllerRunTempSafetyContract(unittest.TestCase):
             )
 
     def test_run_temp_names_are_not_directly_followed(self):
-        source = CONTROLLER.read_text(encoding="utf-8")
+        source = controller_source()
         # Keep the inventory explicit so a later temp file cannot silently
         # bypass the secure writer. The marker names are all currently used
         # before rename/copy into the published RUN state.

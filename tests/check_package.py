@@ -13,6 +13,9 @@ PKG = "luci-app-campus-dualwan"
 ROOT = pathlib.Path(__file__).resolve().parents[1] / "root"
 MAKEFILE = ROOT.parent / "Makefile"
 CFG = "etc/config/campus_dualwan"
+LIBDIR = ROOT / "usr/lib/campus-dualwan"
+MODULES = tuple(f"usr/lib/campus-dualwan/{name}.sh" for name in
+                ("common", "quota", "mwan3", "guard", "network", "probe"))
 
 
 def package_versions():
@@ -28,6 +31,12 @@ def package_versions():
 def check(files, modes, conffiles, deps):
     expected = {p.relative_to(ROOT).as_posix(): p for p in ROOT.rglob("*") if p.is_file()}
     assert len(expected) >= 6, "incomplete source tree"
+    assert "$(CP) ./root/. $(1)/" in MAKEFILE.read_text(), "package install must copy the complete root tree"
+    assert tuple(sorted(p.relative_to(ROOT).as_posix() for p in LIBDIR.glob("*.sh"))) == tuple(sorted(MODULES))
+    for module in MODULES:
+        path = ROOT / module
+        assert path.stat().st_mode & 0o777 == 0o644, module
+        assert b"\r" not in path.read_bytes(), module
     text_sources = [MAKEFILE, *((ROOT.parent / "scripts").rglob("*"))]
     for path in text_sources:
         if path.is_file():

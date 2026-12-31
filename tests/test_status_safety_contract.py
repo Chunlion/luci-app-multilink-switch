@@ -20,6 +20,14 @@ import test_core
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "root/usr/libexec/campus-dualwan"
+LIBDIR = SCRIPT.parent.parent / "lib/campus-dualwan"
+
+
+def controller_source() -> str:
+    return "\n".join(
+        [SCRIPT.read_text(encoding="utf-8")]
+        + [path.read_text(encoding="utf-8") for path in sorted(LIBDIR.glob("*.sh"))]
+    )
 RUN_ARTIFACTS = (
     "detail",
     "auth",
@@ -38,7 +46,10 @@ RUN_ARTIFACTS_WITH_TRANSIENTS = RUN_ARTIFACTS + (
 
 def _function_body(source: str, name: str, next_name: str) -> str:
     start = source.index(f"{name}() {{")
-    end = source.index(f"\n{next_name}()", start)
+    end = source.find(f"\n{next_name}()", start)
+    if end < 0:
+        match = re.search(r"\n[A-Za-z_][A-Za-z0-9_]*\(\)", source[start + 1:])
+        end = start + 1 + match.start() if match else len(source)
     return source[start:end]
 
 
@@ -73,7 +84,7 @@ def _pair_is_proven(source: str, body: str) -> bool:
 class StatusReadSafetyContracts(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.source = SCRIPT.read_text(encoding="utf-8")
+        cls.source = controller_source()
         cls.inventory = _function_body(cls.source, "run_artifacts_safe", "name")
 
     def test_run_inventory_covers_every_status_artifact(self):

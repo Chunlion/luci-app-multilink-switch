@@ -25,6 +25,14 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 RPCD = ROOT / "root/usr/libexec/rpcd/campus-dualwan"
 CONTROLLER = ROOT / "root/usr/libexec/campus-dualwan"
+LIBDIR = ROOT / "root/usr/lib/campus-dualwan"
+
+
+def controller_source() -> str:
+    return "\n".join(
+        [CONTROLLER.read_text(encoding="utf-8")]
+        + [path.read_text(encoding="utf-8") for path in sorted(LIBDIR.glob("*.sh"))]
+    )
 
 
 def _shell_function(source: str, name: str) -> str:
@@ -246,7 +254,7 @@ class RpcdRpcGuardContract(unittest.TestCase):
 
 class ControllerRpcGuardContract(unittest.TestCase):
     def test_controller_has_no_raw_rpcguard_append(self):
-        source = CONTROLLER.read_text(encoding="utf-8")
+        source = controller_source()
         self.assertIn("RPCGUARD", source, "RPCGUARD path disappeared from controller")
         proof_helpers = _verified_shell_helpers(source)
         rpcguard_helpers = _rpcguard_helpers(source, proof_helpers)
@@ -271,7 +279,7 @@ class ControllerRpcGuardContract(unittest.TestCase):
 
 
     def test_controller_delegates_every_rpcguard_lock_site(self):
-        source = CONTROLLER.read_text(encoding="utf-8")
+        source = controller_source()
         proof_helpers = _verified_shell_helpers(source)
         rpcguard_helpers = _rpcguard_helpers(source, proof_helpers)
         self.assertTrue(

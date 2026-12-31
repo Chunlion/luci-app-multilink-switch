@@ -98,7 +98,7 @@ auth) case "$1" in check) exit "$(readv check_rc || echo 11)";; login) exit "$(r
 esac
 '''
 
-class Core(unittest.TestCase):
+class Fixture(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -117,6 +117,12 @@ class Core(unittest.TestCase):
         helper=self.t/'jshn'; helper.write_text('json_init() { : >"$T/json"; }; json_add_string() { printf "%s=%s\n" "$1" "$2" >>"$T/json"; }; json_dump() { cat "$T/json"; }')
         code=code.replace('/usr/share/libubox/jshn.sh', str(helper))
         self.scr=self.t/'cdw'; self.scr.write_text(code); self.scr.chmod(0o755)
+        self.libdir=self.t/'lib/campus-dualwan'; self.libdir.mkdir(parents=True)
+        for module in (ROOT/'root/usr/lib/campus-dualwan').glob('*.sh'):
+            module_code=module.read_text().replace('/tmp/dhcp.leases', str(self.t/'dhcp.leases'))
+            module_code=module_code.replace('/sys/class/net/', str(self.t/'sys/class/net/') + '/')
+            module_code=module_code.replace('/usr/share/libubox/jshn.sh', str(helper))
+            (self.libdir/module.name).write_text(module_code)
         (self.t/'hook').write_text('echo "$ACTION $INTERFACE" >> "$T/hooks"')
         mock=self.bin/'mock'; mock.write_text(MOCK); mock.chmod(0o755)
         for k in ('mwan3','nft','ip','iptables','ip6tables','ubus','jsonfilter','uci','mwaninit','owninit','auth','ifup','ifdown','conntrack'):
@@ -125,7 +131,8 @@ class Core(unittest.TestCase):
         for dev in ('wan','eth1'):
             path=self.t/'sys/class/net'/dev/'statistics'; path.mkdir(parents=True)
             (path/'rx_bytes').write_text('0'); (path/'tx_bytes').write_text('0')
-        self.env=dict(os.environ,T=str(self.t),PATH=str(self.bin)+':'+os.environ['PATH'])
+        self.env=dict(os.environ,T=str(self.t),PATH=str(self.bin)+':'+os.environ['PATH'],
+                      CAMPUS_DUALWAN_LIBDIR=str(self.libdir))
         self.change(enabled='1', mode4='campus_first',mode6='disabled',campus_iface='campus',f50_iface='f50',campus_v6='c6',f50_v6='f6')
     def change(self,**changes):
         import re
@@ -148,6 +155,9 @@ class Core(unittest.TestCase):
         if ok:self.assertEqual(p.returncode,0,p.stderr)
         else:self.assertNotEqual(p.returncode,0,p.stdout)
         return p
+
+
+class Core(Fixture):
     def test_start_stop_restores_stock(self):
         start=self.stock.read_bytes(); self.cli('apply'); after=self.stock.read_text()
         self.assertIn("option src_iface 'lan'",after); self.assertIn("option last_resort 'unreachable'",after)
