@@ -14,9 +14,18 @@ class DnsConntrackContracts(FeatureContractsBase):
 
     def test_fake_ip_dns_and_portal_fallback_contract(self):
         source = source_text()
-        for token in ('198.18.0.0/16', '2001:2::/64', 'cdw_fcamp' + '%s', "last_resort 'unreachable'", 'campus_exception',
+        for token in ('198.18.0.0/16', '2001:2::/64', "last_resort 'unreachable'", 'campus_exception',
                       'DNS_FRAGMENT', 'dns_failover_apply', 'dns_failover_remove'):
             self.assertIn(token, source)
+
+    def test_probe_exit_ip_avoids_mwan_side_effect_for_unmanaged_interfaces(self):
+        source = source_text()
+        body = source[source.index('probe_exit_ip() {'):source.index('probe_result() {')]
+        self.assertIn('mwan3.$iface.enabled', body)
+        self.assertIn('mwan3 use "$iface"', body)
+        self.assertIn('--output "$tmp"', body)
+        self.assertIn('curl -q --noproxy', body)
+        self.assertIn('--interface "if!$device"', body)
 
 
 class DnsConntrackRuntime(FeatureRuntimeBase):
@@ -26,12 +35,12 @@ class DnsConntrackRuntime(FeatureRuntimeBase):
         rendered = self.stock.read_text()
         self.assertIn("list use_member 'c4_f50'", rendered)
         fake = rendered[rendered.index("config policy 'cdw_fake4'"):rendered.index("config rule 'cdw_fake_r4'")]
-        self.assertIn("list use_member 'cdw_fcamp4'", fake)
-        self.assertIn("config member 'cdw_fcamp4'", rendered)
+        self.assertNotIn("list use_member 'cdw_fcamp4'", fake)
+        self.assertNotIn("config member 'cdw_fcamp4'", rendered)
         self.assertIn("option last_resort 'unreachable'", fake)
         self.assertIn("dest_ip '172.18.3.3/32'", rendered)
 
-    def test_fake_ip_drops_exhausted_f50_member_and_keeps_campus_fallback(self):
+    def test_fake_ip_fails_fast_when_f50_is_exhausted(self):
         self.change(mode4='f50', f50_quota_mb='1')
         self.write_stats(0, 0)
         self.cli('apply')
@@ -40,7 +49,8 @@ class DnsConntrackRuntime(FeatureRuntimeBase):
         rendered = self.stock.read_text()
         fake = rendered[rendered.index("config policy 'cdw_fake4'"):rendered.index("config rule 'cdw_fake_r4'")]
         self.assertNotIn("list use_member 'c4_f50'", fake)
-        self.assertIn("list use_member 'cdw_fcamp4'", fake)
+        self.assertNotIn("list use_member 'cdw_fcamp4'", fake)
+        self.assertIn("option last_resort 'unreachable'", fake)
 
     def test_conntrack_switch_uses_marks_only(self):
         self.cli('apply')

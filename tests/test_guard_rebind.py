@@ -12,6 +12,26 @@ class GuardRebindContracts(FeatureContractsBase):
         self.assertIn('iifname "%s" oifname "%s" counter drop', source)
         self.assertIn('policy accept', source)
 
+    def test_guard_file_has_sibling_chains_and_safe_fallbacks(self):
+        source = source_text()
+        guard = source[source.index('guard_file() {'):source.index('identity_fault_mark() {')]
+        self.assertIn("printf ' }\\n'", guard)
+        self.assertIn("chain cdw_quarantine", guard)
+        self.assertIn('other=$fd4', guard)
+        self.assertIn('other=$cd4', guard)
+        self.assertNotIn('oifname ""', guard)
+        self.assertLess(guard.index('ip daddr 198.18.0.0/16'), guard.index('gw=$(gateway4'))
+        self.assertLess(guard.index('campus_allow_nets'), guard.index('gw=$(gateway4'))
+
+    def test_quarantine_same_name_rebind_requires_usb_and_bind4(self):
+        source = source_text()
+        body = source[source.index('try_rebind_f50() {'):source.index('guard_identity_matches() {')]
+        self.assertIn('[ "$newfd" = "$oldfd" ]', body)
+        self.assertIn('[ "$state" = quarantine ]', body)
+        self.assertIn('usb_device_like "$newfd"', body)
+        self.assertIn('bind4 "$f4" f50', body)
+        self.assertIn('safe_remove_all "$RUN/identity_fault" "$RUN/quarantine"', body)
+
 
 class GuardRebindRuntime(FeatureRuntimeBase):
     def test_usb0_reenumeration_rebinds_without_lan_quarantine(self):

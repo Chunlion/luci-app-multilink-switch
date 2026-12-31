@@ -37,12 +37,13 @@ stop_locked() {
     restore_locked
 }
 run_service() {
-    local now next=0 gap ok=0 recover=0 retry_at
+    local now next=0 gap ok=0 recover=0 retry_at boot_started=0 reconcile_failures=0 reconcile_delay
     # Poll cheap tmpfs signals, not UCI. An apply always schedules a fresh
     # check even if the previous interval was an hour. It never forces login.
     while :; do
         read -r now _ </proc/uptime
         now=${now%%.*}
+        [ "$boot_started" -gt 0 ] 2>/dev/null || boot_started=$now
         if [ "$now" -ge "$next" ] || { [ "$ok" = 1 ] && { [ -f "$RUN/login" ] || [ -f "$RUN/recheck" ]; }; }; then
             recover=0
             locked recover_f50_ipv4 || recover=$?
@@ -75,7 +76,25 @@ run_service() {
                     ok=0
                     next=0
                 fi
-                if [ "$ok" = 0 ] && locked reconcile; then ok=1; fi
+                if [ "$ok" = 0 ]; then
+                    reconcile_delay=0
+                    if locked reconcile; then
+                        ok=1
+                        reconcile_failures=0
+                    else
+                        reconcile_failures=$((reconcile_failures+1))
+                        if [ $((now-boot_started)) -lt 180 ] 2>/dev/null; then
+                            case "$reconcile_failures" in
+                                1) reconcile_delay=5;;
+                                2) reconcile_delay=10;;
+                                *) reconcile_delay=15;;
+                            esac
+                            next=$((now+reconcile_delay))
+                        else
+                            next=$((now+60))
+                        fi
+                    fi
+                fi
                 if [ "$ok" = 1 ]; then
                     gap=$(cfg interval); number "$gap" 5 3600 || gap=5
                     tick
@@ -83,7 +102,7 @@ run_service() {
                     case "$retry_at" in ''|*[!0-9]*) next=$((now+gap));; *)
                         [ "$retry_at" -gt "$now" ] 2>/dev/null && next=$retry_at || next=$((now+gap));;
                     esac
-                else next=$((now+60)); fi
+                else [ "$reconcile_delay" -gt 0 ] 2>/dev/null || next=$((now+60)); fi
             fi
         fi
         sleep 2

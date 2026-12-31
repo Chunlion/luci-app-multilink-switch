@@ -266,18 +266,25 @@ lease_ipv4_for_mac() {
     # Resolve it from UCI so a MAC rule remains usable while the client is
     # offline or has not renewed its lease yet.
     ip=$(uci -q show dhcp 2>/dev/null | awk -F= -v mac="$mac" '
-        $1 ~ /^dhcp\\..*\\.mac$/ {
-            v=$2
-            if (substr(v,1,1)=="\\047" && substr(v,length(v),1)=="\\047")
-                v=substr(v,2,length(v)-2)
-            section=$1; sub(/\\.mac$/, "", section)
-            if (tolower(v)==mac) wanted=section
+        function unquote(v) {
+            if (substr(v,1,1)=="\047" && substr(v,length(v),1)=="\047")
+                return substr(v,2,length(v)-2)
+            return v
         }
-        wanted && $1==wanted ".ip" {
-            v=$2
-            if (substr(v,1,1)=="\\047" && substr(v,length(v),1)=="\\047")
-                v=substr(v,2,length(v)-2)
-            print v; exit
+        $1 ~ /^dhcp\..*\.mac$/ {
+            section=$1; sub(/\.mac$/, "", section)
+            macs[section]=tolower(unquote($2))
+        }
+        $1 ~ /^dhcp\..*\.ip$/ {
+            section=$1; sub(/\.ip$/, "", section)
+            ips[section]=unquote($2)
+        }
+        END {
+            for (section in macs)
+                if (macs[section]==mac && ips[section] ~ /^[0-9]+([.][0-9]+){3}$/) {
+                    print ips[section]
+                    exit
+                }
         }
     ')
     private_ipv4 "$ip" && printf '%s\n' "$ip"

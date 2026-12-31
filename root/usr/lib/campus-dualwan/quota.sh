@@ -62,7 +62,10 @@ quota_load() {
         QUOTA_HAS_STATE=1
     fi
     [ -n "$q_month" ] || [ -z "$q_date" ] || q_month=${q_date%-*}
-    q_month_used=$(awk -v a="$q_campus_month_used" -v b="$q_f50_month_used" 'BEGIN {printf "%.0f\n",a+b}')
+    # The school's monthly allowance applies to campus traffic only. Keep the
+    # F50 field for backwards-compatible state display, but never include it
+    # in the monthly counter or cap.
+    q_month_used=$q_campus_month_used
 }
 
 quota_bytes() { awk -v mb="$1" 'BEGIN { printf "%.0f\n", mb * 1048576 }'; }
@@ -146,12 +149,12 @@ quota_save() {
     if [ "${QUOTA_SAMPLED:-0}" != 1 ]; then
         quota_update_line campus "$c4" "$c6"
         quota_update_line f50 "$f4" "$f6"
-        q_month_used=$(awk -v a="$q_campus_month_used" -v b="$q_f50_month_used" 'BEGIN {printf "%.0f\n",a+b}')
+        q_month_used=$q_campus_month_used
         QUOTA_SAMPLED=1
     fi
     quota_state_write "$QUOTA_RUNTIME" || return 1
     now=$(date '+%s' 2>/dev/null); case "$now" in ''|*[!0-9]*) now=0;; esac
-    total=$(awk -v a="$q_campus_month_used" -v b="$q_f50_month_used" 'BEGIN {printf "%.0f\n",a+b}')
+    total=$q_campus_month_used
     persisted=${q_last_persist_total:-0}; case "$persisted" in ''|*[!0-9]*) persisted=0;; esac
     delta=$(awk -v a="$total" -v b="$persisted" 'BEGIN {d=a-b; if(d<0)d=0; printf "%.0f\n",d}')
     elapsed=$(awk -v a="$now" -v b="${q_last_persist_epoch:-0}" 'BEGIN {d=a-b; if(d<0)d=0; printf "%.0f\n",d}')
@@ -189,13 +192,18 @@ quota_prepare() {
     fi
     old_campus=$q_campus_exhausted; old_f50=$q_f50_exhausted; old_month=$q_month_exhausted
     quota_update_line campus "$c4" "$c6"; quota_update_line f50 "$f4" "$f6"
-    q_month_used=$(awk -v a="$q_campus_month_used" -v b="$q_f50_month_used" 'BEGIN {printf "%.0f\n",a+b}')
+    q_month_used=$q_campus_month_used
     q_campus_exhausted=0; q_f50_exhausted=0; q_month_exhausted=0
     limit=$(quota_bytes "${qcm:-0}"); [ "$limit" -gt 0 ] 2>/dev/null && [ "$q_campus_used" -ge "$limit" ] 2>/dev/null && q_campus_exhausted=1
     limit=$(quota_bytes "${qfm:-0}"); [ "$limit" -gt 0 ] 2>/dev/null && [ "$q_f50_used" -ge "$limit" ] 2>/dev/null && q_f50_exhausted=1
     limit=$(quota_bytes "${qmonth_cap:-0}"); [ "$limit" -gt 0 ] 2>/dev/null && [ "$q_month_used" -ge "$limit" ] 2>/dev/null && q_month_exhausted=1
+    # Do not cut either uplink while the clock is still untrusted. Counters
+    # remain intact and will be evaluated again after NTP establishes a date.
+    if [ "$QUOTA_TIME_UNTRUSTED" = 1 ]; then
+        q_campus_exhausted=0; q_f50_exhausted=0; q_month_exhausted=0
+    fi
     [ "$quota_auto" = 1 ] || { q_campus_exhausted=0; q_f50_exhausted=0; }
-    # The monthly cap applies to the combined two-line total.
+    # The monthly cap follows the campus-only school accounting rule.
     QUOTA_CHANGED=0
     [ "$old_campus" = "$q_campus_exhausted" ] && [ "$old_f50" = "$q_f50_exhausted" ] && [ "$old_month" = "$q_month_exhausted" ] || QUOTA_CHANGED=1
     [ "$q_pending_switch" = 1 ] && QUOTA_CHANGED=1
@@ -204,7 +212,7 @@ quota_prepare() {
 
 quota_member_allowed() {
     [ "$quota_auto" = 1 ] || return 0
-    [ "$q_month_exhausted" = 1 ] && return 1
+    [ "$1" = campus ] && [ "$q_month_exhausted" = 1 ] && return 1
     [ "$1" = campus ] && [ "$q_campus_exhausted" = 1 ] && return 1
     [ "$1" = f50 ] && [ "$q_f50_exhausted" = 1 ] && return 1
     return 0

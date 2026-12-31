@@ -68,6 +68,15 @@ def _shell_function(source: str, name: str) -> str:
             if depth == 0:
                 return source[marker.end():index]
         index += 1
+    # Library files are concatenated for source contracts. If a body contains
+    # shell/awk brace syntax the lightweight balancer can miss its closing
+    # brace, so fall back to the next top-level function boundary.
+    next_match = re.search(
+        r"(?m)^[ \t]*[A-Za-z_][A-Za-z0-9_]*[ \t]*\(\)[ \t]*(?:\{|\()",
+        source[marker.end():],
+    )
+    if next_match:
+        return source[marker.end():marker.end() + next_match.start()]
     raise AssertionError(f"unterminated shell function {name}()")
 
 

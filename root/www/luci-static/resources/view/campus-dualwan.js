@@ -447,6 +447,11 @@ return view.extend({
 		controls.up_threshold = input('up_threshold','number', c.up_threshold || 2, {min:'1',max:'10',step:'1'});
 		controls.min_hold_sec = input('min_hold_sec','number', c.min_hold_sec ?? 60, {min:'0',max:'86400',step:'1'});
 		controls.campus_allow_nets = input('campus_allow_nets','text', c.campus_allow_nets ?? '172.18.3.3/32', {maxlength:'512',autocomplete:'off'});
+		controls.campus_quiet_hours = input('campus_quiet_hours','checkbox', c.campus_quiet_hours === true);
+		controls.quiet_days = input('quiet_days','text', c.quiet_days ?? '0-4', {maxlength:'32',pattern:'[0-6](-[0-6])?(,[0-6](-[0-6])?)*',autocomplete:'off'});
+		controls.quiet_start = input('quiet_start','time', c.quiet_start ?? '23:00');
+		controls.quiet_end = input('quiet_end','time', c.quiet_end ?? '06:00');
+		controls.dual_stack_link = input('dual_stack_link','checkbox', c.dual_stack_link !== false);
 		const ratio = el('p',{class:'cdw-note cdw-ratio'});
 		const weights = el('div',{class:'cdw-grid'},
 			field(lineText(t('线路 A 权重'), lineNames), controls.campus_weight), field(lineText(t('线路 B 权重'), lineNames), controls.f50_weight));
@@ -478,8 +483,15 @@ return view.extend({
 			field(t('校园网认证及校内放行网段（逗号分隔，可清空）'),controls.campus_allow_nets),
 			el('p',{class:'cdw-note'},t('固定线路 B 时，请确认这里包含上方的认证服务器地址；清空后不再额外放行校内网段，认证请求仍绑定线路 A。')),
 			el('details',{class:'cdw-inline-help'},el('summary',{},t('查看切换保护说明'),el('span',{class:'cdw-chevron','aria-hidden':'true'},'⌄')),
-			el('p',{},t('默认只统计下行。切换或链路离线时只清理对应 mwan3 出口标记的连接，缺少 conntrack 工具会保留连接并在状态中提示。连续失败 3 次才下线、连续成功 2 次才恢复，Portal 会立即触发认证。Fake-IP 优先走 F50，F50 不可用或达到限额时回退到存活的校园网出口。清空校内网段后不再额外放行校内地址，认证请求仍由线路 A 单独绑定。F50 USB 网卡改名时会先自动重新绑定，无法确认身份时只隔离 F50 单侧。'))));
+			el('p',{},t('默认只统计下行。切换或链路离线时只清理对应 mwan3 出口标记的连接，缺少 conntrack 工具会保留连接并在状态中提示。连续失败 3 次才下线、连续成功 2 次才恢复，Portal 会立即触发认证。Fake-IP 在 F50 不可用时快速失败，DNS 容灾按开关接管。清空校内网段后不再额外放行校内地址，认证请求仍由线路 A 单独绑定。F50 USB 网卡改名时会先自动重新绑定，无法确认身份时只隔离 F50 单侧。'))));
 		box.appendChild(protection);
+		box.appendChild(el('details',{class:'cdw-protection'},
+			el('summary',{},t('宿舍作息与双栈联动'),el('span',{class:'cdw-chevron','aria-hidden':'true'},'⌄')),
+			toggleRow(controls.campus_quiet_hours,t('启用校园网静音/宵禁时段')),
+			el('div',{class:'cdw-grid'},field(t('星期范围（0=周日，逗号分隔）'),controls.quiet_days),
+				field(t('开始时间'),controls.quiet_start),field(t('结束时间'),controls.quiet_end)),
+			toggleRow(controls.dual_stack_link,t('校园网 IPv4 离线时同步切换 IPv6')),
+			el('p',{class:'cdw-note'},t('静音时段只在系统时间可信时生效。进入时段会停止校园网认证并切换到 F50，离开时段立即清除退避并恢复认证。'))));
 		box.appendChild(block(t('线路接口'), el('p',{class:'cdw-section-intro'},t('这里选择两条上联接口，请使用 WAN 或 USB 上联，不要选择 LAN。')),
 			el('div',{class:'cdw-grid'},field(lineText(t('线路 A IPv4 接口'), lineNames),mkIf('campus_iface',lineText(t('选择线路 A 接口'), lineNames))),
 				field(lineText(t('线路 B IPv4 接口'), lineNames),mkIf('f50_iface',t('选择 USB 上联接口'))),

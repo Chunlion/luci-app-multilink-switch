@@ -25,8 +25,9 @@ BASE = dict(enabled=True, auto_login=True, mode4='campus_first', mode6='disabled
             campus_iface='campus', f50_iface='wwan', campus_v6='', f50_v6='',
             campus_weight=1, f50_weight=1, campus_quota_mb=0, f50_quota_mb=0,
             quota_auto_switch=True, quota_direction='rx', quota_month_free_mb=204800,
-		    quota_month_cap_mb=409600, flush_conntrack_on_switch=True,
-		    down_threshold=3, up_threshold=2, min_hold_sec=60, dns_failover=True, campus_allow_nets='172.18.3.3/32',
+            quota_month_cap_mb=0, flush_conntrack_on_switch=True,
+		    down_threshold=3, up_threshold=2, min_hold_sec=60, dns_failover=False, campus_allow_nets='172.18.3.3/32',
+            campus_quiet_hours=False, quiet_days='0-4', quiet_start='23:00', quiet_end='06:00', dual_stack_link=True,
             interval=30, portal_ip='172.18.3.3', username='student',
             campus_name='校园网', f50_name='F50', device_rules=[])
 BACKEND = """#!/bin/sh
@@ -252,7 +253,7 @@ if (t('unknown') !== 'unknown') process.exit(3);
             self.assertIn(token, view)
         rpc = APP.read_text()
         for token in ("'device_rules'", 'function devices()', 'function macAddress(s)', "assoclist '%J'", 'lc(station.mac)',
-                      'uci -q show dhcp', 'ip neigh show dev br-lan', 'staticHosts'):
+                      "foreach('dhcp','host'", 'ip neigh show dev br-lan', 'for (let mac in order)'):
             self.assertIn(token, rpc)
         config = CONFIG.read_text()
         self.assertIn("option device_rules ''", config)

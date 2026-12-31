@@ -52,12 +52,27 @@ probe_ping6() {
 }
 
 probe_exit_ip() {
-    local family=$1 iface=$2 device=$3 endpoint body candidate ip_family endpoints
+    local family=$1 iface=$2 device=$3 tmp=${4:-$RUN/probe.exit.tmp}
+    local endpoint body candidate ip_family endpoints managed=0
     PROBE_EXIT_IP=''
     command -v curl >/dev/null 2>&1 || return 0
     if [ "$family" = 4 ]; then ip_family=-4; endpoints='myip.ipip.net api.ipify.org ifconfig.me/ip'; else ip_family=-6; endpoints='myip.ipip.net api6.ipify.org ifconfig.me/ip'; fi
+    if [ "$(uc "mwan3.$iface.enabled" 2>/dev/null)" = 1 ] &&
+       [ "$(uc "mwan3.$iface.family" 2>/dev/null)" = "ipv$family" ]; then
+        managed=1
+    fi
     for endpoint in $endpoints; do
-        body=$(mwan3 use "$iface" curl -q --noproxy '*' -fsS "$ip_family" --interface "if!$device" --connect-timeout 2 --max-time 4 "https://$endpoint" 2>/dev/null) || continue
+        if [ "$managed" = 1 ]; then
+            safe_remove "$tmp" 2>/dev/null || return 0
+            mwan3 use "$iface" curl -q --noproxy '*' -fsS "$ip_family" --interface "if!$device" --connect-timeout 2 --max-time 4 --output "$tmp" "https://$endpoint" >/dev/null 2>&1 || {
+                safe_remove "$tmp" 2>/dev/null || :
+                continue
+            }
+            body=$(cat "$tmp" 2>/dev/null)
+            safe_remove "$tmp" 2>/dev/null || :
+        else
+            body=$(curl -q --noproxy '*' -fsS "$ip_family" --interface "if!$device" --connect-timeout 2 --max-time 4 "https://$endpoint" 2>/dev/null) || continue
+        fi
         candidate=$(printf '%s' "$body" | sed 's/[[:space:]]//g')
         if [ "$family" = 4 ]; then
             if printf '%s' "$candidate" | grep -Eq '^[0-9]+([.][0-9]+){3}$'; then PROBE_EXIT_IP=$candidate; return 0; fi
@@ -123,12 +138,13 @@ probe_one() {
     fi
     [ -n "$latency" ] || { PROBE_STATUS=error; PROBE_DETAIL='ping returned no measurable latency'; return 0; }
     PROBE_STATUS=online; PROBE_LATENCY=$latency; PROBE_DETAIL='measured successfully'
-    probe_exit_ip "$family" "$iface" "$d"
+    probe_exit_ip "$family" "$iface" "$d" "${PROBE_TMP_FILE:-$RUN/probe.exit.tmp}"
 }
 
 probe_worker() {
     local role=$1 family=$2 iface=$3 target=$4 file
     case "$role:$family" in campus:4) file=$RUN/probe.campus4;; campus:6) file=$RUN/probe.campus6;; f50:4) file=$RUN/probe.f504;; f50:6) file=$RUN/probe.f506;; *) return 1;; esac
+    PROBE_TMP_FILE=$file
     probe_one "$family" "$iface" "$target"
     {
         printf 'status=%s\n' "$PROBE_STATUS"

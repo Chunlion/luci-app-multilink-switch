@@ -84,8 +84,11 @@ watch_f50_health() {
     case "$current" in online|offline) ;; *) return 0;; esac
     previous=$(sed -n 's/^state=//p' "$RUN/f50_health" 2>/dev/null | head -n 1)
     printf 'state=%s\n' "$current" | private_write "$RUN/f50_health.tmp" && safe_replace "$RUN/f50_health.tmp" "$RUN/f50_health"
-    [ "$previous" = online ] && [ "$current" = offline ] &&
-        policy_has_member_file "$ETC/config/mwan3" 4 f50 && conntrack_flush_iface f50
+    if [ "$previous" != "$current" ]; then
+        [ "$previous" = online ] && [ "$current" = offline ] &&
+            policy_has_member_file "$ETC/config/mwan3" 4 f50 && conntrack_flush_iface f50
+        dns_failover_apply || note 'DNS 容灾片段未能随 F50 状态更新'
+    fi
 }
 
 dns_failover_remove() {
@@ -180,6 +183,39 @@ same_generation() {
         recovery_ready && ready
 }
 
+quiet_day_matches() {
+    local day=$1 token first last
+    for token in $(printf '%s' "${quiet_days:-}" | tr ',' ' '); do
+        case "$token" in
+            *-*)
+                first=${token%-*}; last=${token#*-}
+                case "$first:$last" in *[!0-9:]*|'') continue;; esac
+                [ "$day" -ge "$first" ] 2>/dev/null && [ "$day" -le "$last" ] 2>/dev/null && return 0
+                ;;
+            *) [ "$token" = "$day" ] && return 0;;
+        esac
+    done
+    return 1
+}
+
+quiet_hours_active() {
+    local enabled=${campus_quiet_hours:-0} days=${quiet_days:-0-4}
+    local start=${quiet_start:-23:00} end=${quiet_end:-06:00}
+    local day clock
+    [ "$enabled" = 1 ] || return 1
+    [ "${QUOTA_TIME_UNTRUSTED:-${q_time_untrusted:-0}}" != 1 ] || return 1
+    day=$(date '+%w' 2>/dev/null); clock=$(date '+%H:%M' 2>/dev/null)
+    case "$day:$clock:$start:$end" in *[!0-9:-]*) return 1;; esac
+    quiet_day_matches "$day" || return 1
+    if [ "$start" < "$end" ]; then
+        [ "$clock" >= "$start" ] && [ "$clock" < "$end" ]
+    elif [ "$start" > "$end" ]; then
+        [ "$clock" >= "$start" ] || [ "$clock" < "$end" ]
+    else
+        return 1
+    fi
+}
+
 guarded_login_inner() {
     # Revalidate under both locks before letting the helper read credentials.
     exec 9>>"$RUN/controller.lock" || return 15
@@ -201,9 +237,17 @@ publish_health_inner() {
     if [ "$attempted" = 1 ] && [ "$rc" != 0 ]; then
         now=$(cut -d. -f1 /proc/uptime)
         delay=$(cat "$RUN/backoff" 2>/dev/null)
-        number "$delay" 30 1800 || delay=30
-        delay=$((delay*2)); [ "$delay" -le 1800 ] || delay=1800
-        case "$rc" in 12) delay=1800;; 14) delay=30;; esac
+        case "$rc:$delay" in
+            12:*) delay=1800;;
+            14:) delay=30;;
+            14:30) delay=60;;
+            14:60) delay=120;;
+            14:120) delay=300;;
+            14:300) delay=600;;
+            14:600|14:*) delay=600;;
+            *) number "$delay" 30 1800 || delay=30
+               delay=$((delay*2)); [ "$delay" -le 1800 ] || delay=1800;;
+        esac
         printf '%s\n' "$delay" | private_write "$RUN/backoff" || return 1
         printf '%s\n' "$((now+delay))" | private_write "$RUN/retry" || return 1
     fi
@@ -227,7 +271,10 @@ publish_health_inner() {
         0)
             authstate '外网 HTTPS 验证通过'; health_fail=0; health_success=$((health_success+1))
             elapsed=$((now-health_since)); [ "$elapsed" -lt 0 ] && elapsed=0
-            if [ "$current" = online ] || { [ "$health_success" -ge "$up_threshold" ] && [ "$elapsed" -ge "$min_hold_sec" ]; }; then target=online; fi
+            if { [ "$current" = online ] && [ "$fresh" != 1 ]; } ||
+               { [ "$health_success" -ge "$up_threshold" ] && { [ "$fresh" = 1 ] || [ "$elapsed" -ge "$min_hold_sec" ]; }; }; then
+                target=online
+            fi
             safe_remove_all "$RUN/retry" "$RUN/backoff" "$RUN/health_retry";;
         10) if [ "$waiting" = 1 ]; then authstate '需要线路 A 认证，等待重试'; else authstate '需要线路 A 认证'; fi;;
         12) authstate '认证未通过，已延后重试';;
@@ -262,16 +309,30 @@ publish_health_inner() {
     [ "$target" = online ] && action=connected || action=disconnected
     [ "$current" = online ] && [ "$target" = offline ] && conntrack_flush_iface campus
     dns_failover_apply || note 'DNS 容灾片段未能随线路状态更新'
+    if [ "${dual_stack_link:-1}" = 1 ] && [ -n "$c6" ] && wants "$m6" campus && command -v mwan3 >/dev/null 2>&1; then
+        if [ "$target" = online ]; then mwan3 ifup "$c6" >/dev/null 2>&1 || :
+        else mwan3 ifdown "$c6" >/dev/null 2>&1 || :; fi
+    fi
     ACTION=$action INTERFACE=$c4 DEVICE=$dev sh "$HOOK" >/dev/null 2>&1
 }
 
 publish_health() { rpc_guarded publish_health_inner "$@"; }
 
 tick_inner() {
-    local manual=0 rc now retry generation attempted=0 waiting=0 portal=0 quota_ok=1
+    local manual=0 rc now retry generation attempted=0 waiting=0 portal=0 quota_ok=1 quiet_state quiet_previous
     exec 7>>"$RUN/probe.lock" || return 0
     flock -x -n 7 && flock -s -n 8 || return 0
     options
+    [ -n "${campus_quiet_hours:-}" ] || campus_quiet_hours=$(cfg campus_quiet_hours)
+    [ -n "${quiet_days:-}" ] || quiet_days=$(cfg quiet_days)
+    [ -n "${quiet_start:-}" ] || quiet_start=$(cfg quiet_start)
+    [ -n "${quiet_end:-}" ] || quiet_end=$(cfg quiet_end)
+    [ -n "${dual_stack_link:-}" ] || dual_stack_link=$(cfg dual_stack_link)
+    [ -n "${campus_quiet_hours:-}" ] || campus_quiet_hours=0
+    [ -n "${quiet_days:-}" ] || quiet_days=0-4
+    [ -n "${quiet_start:-}" ] || quiet_start=23:00
+    [ -n "${quiet_end:-}" ] || quiet_end=06:00
+    [ -n "${dual_stack_link:-}" ] || dual_stack_link=1
     [ "$enabled" = 1 ] || { safe_remove_all "$RUN/login" "$RUN/auth_time"; return 0; }
     safe_remove "$RUN/recheck"
     # Refresh the owned forwarding guard before evaluating the authentication
@@ -292,6 +353,22 @@ tick_inner() {
     if ! quota_prepare; then
         quota_ok=0
         note '流量限额状态无法保存，暂不执行限额切换'
+    fi
+    quiet_state=0
+    quiet_hours_active && quiet_state=1
+    quiet_previous=$(cat "$RUN/quiet_active" 2>/dev/null)
+    if [ "$quiet_state" = 1 ]; then
+        if [ "$quiet_previous" != 1 ]; then
+            printf '1\n' | private_write "$RUN/quiet_active" || return 1
+            safe_remove_all "$RUN/login" "$RUN/auth_time" "$RUN/retry" "$RUN/backoff" "$RUN/health_retry"
+            conntrack_flush_iface campus
+            rc=10; portal=1
+            locked publish_health "$portal"
+        fi
+        return 0
+    elif [ "$quiet_previous" = 1 ]; then
+        safe_remove_all "$RUN/quiet_active" "$RUN/retry" "$RUN/backoff" "$RUN/health_retry"
+        : | private_write "$RUN/recheck" || return 1
     fi
     watch_f50_health
     if [ "$quota_ok" = 1 ] && { [ "$QUOTA_CHANGED" = 1 ] || [ "$q_pending_switch" = 1 ]; }; then

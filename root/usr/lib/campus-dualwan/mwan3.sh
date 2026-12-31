@@ -14,7 +14,8 @@ device() {
 # default route. Reset only the configured F50 interface and rate-limit it.
 
 recover_f50_ipv4() {
-    local iface st d up address route carrier physical now retry
+    local iface st d up address route gw carrier physical has_carrier now retry fails
+    local v6 vd v6route usb_path next_path authorized
     iface=$(cfg f50_iface)
     iface_name "$iface" || return 0
     st=$(nstat "$iface") || return 0
@@ -24,31 +25,83 @@ recover_f50_ipv4() {
     up=$(printf '%s' "$st" | jf '@.up')
     address=$(printf '%s' "$st" | jf '@["ipv4-address"][0].address')
     route=$(ip -4 route show table main default dev "$d" 2>/dev/null)
+    gw=$(printf '%s\n' "$route" | awk '$1=="default" {for(i=1;i<=NF;i++) if($i=="via") {print $(i+1); exit}}')
+    now=$(cut -d. -f1 /proc/uptime); case "$now" in ''|*[!0-9]*) now=0;; esac
     if [ "$up" = true ] && [ -n "$address" ]; then
         case "$address" in
             0.*) ;;
-            *) printf '%s\n' "$route" | grep -q '^default ' && {
-                safe_remove "$RUN/f50_recover"
-                return 0
-            };;
+            *)
+                if printf '%s\n' "$route" | grep -q '^default '; then
+                    if [ -n "$gw" ] && command -v ping >/dev/null 2>&1; then
+                        if ping -I "$d" -c 1 -W 1 "$gw" >/dev/null 2>&1; then
+                            safe_remove "$RUN/f50_recover"
+                            return 0
+                        fi
+                        retry=$(cat "$RUN/f50_recover" 2>/dev/null)
+                        case "$retry" in *'|'*) fails=${retry#*|};; *) fails=0;; esac
+                        case "$fails" in ''|*[!0-9]*) fails=0;; esac
+                        fails=$((fails+1))
+                        [ "$fails" -lt 2 ] && {
+                            printf '%s|%s\n' "$((now+2))" "$fails" | private_write "$RUN/f50_recover"
+                            return 0
+                        }
+                    else
+                        safe_remove "$RUN/f50_recover"
+                        return 0
+                    fi
+                fi
+            ;;
         esac
     fi
     carrier=$(ubus call network.device status "{\"name\":\"$d\"}" 2>/dev/null | jf '@.carrier')
     physical=$(cat "/sys/class/net/$d/carrier" 2>/dev/null)
-    [ "$carrier" = true ] || [ "$physical" = 1 ] || return 0
-    command -v ifdown >/dev/null 2>&1 && command -v ifup >/dev/null 2>&1 || return 0
-    now=$(cut -d. -f1 /proc/uptime)
+    has_carrier=0
+    if [ "$carrier" = true ] || [ "$physical" = 1 ]; then has_carrier=1; fi
     retry=$(cat "$RUN/f50_recover" 2>/dev/null)
-    case "$retry" in ''|*[!0-9]*) retry=0;; esac
+    retry=${retry%%|*}; case "$retry" in ''|*[!0-9]*) retry=0;; esac
     [ "$now" -ge "$retry" ] || return 0
-    printf '%s\n' "$((now+30))" | private_write "$RUN/f50_recover" || return 0
-    ifdown "$iface" >/dev/null 2>&1 || :
-    sleep 1
-    if ifup "$iface" >/dev/null 2>&1; then
-        note 'F50 IPv4 接口未获得有效地址或默认路由，已重新获取 DHCP'
-        return 2
+    if [ "$has_carrier" = 1 ] && command -v ifdown >/dev/null 2>&1 && command -v ifup >/dev/null 2>&1; then
+        printf '%s\n' "$((now+30))" | private_write "$RUN/f50_recover" || return 0
+        ifdown "$iface" >/dev/null 2>&1 || :
+        sleep 1
+        if ifup "$iface" >/dev/null 2>&1; then
+            sleep 1
+            st=$(nstat "$iface")
+            d=$(printf '%s' "$st" | jf '@.l3_device'); devname "$d" || d=$d
+            carrier=$(printf '%s' "$st" | jf '@.up')
+            route=$(ip -4 route show table main default dev "$d" 2>/dev/null)
+            gw=$(printf '%s\n' "$route" | awk '$1=="default" {for(i=1;i<=NF;i++) if($i=="via") {print $(i+1); exit}}')
+            if [ "$carrier" = true ] && printf '%s\n' "$route" | grep -q '^default '; then
+                if [ -z "$gw" ] || ! command -v ping >/dev/null 2>&1 || ping -I "$d" -c 1 -W 1 "$gw" >/dev/null 2>&1; then
+                    v6=$(cfg f50_v6)
+                    if iface_name "$v6"; then
+                        vd=$(device "$v6" 2>/dev/null); [ -n "$vd" ] || vd=$d
+                        v6route=$(ip -6 route show table main default dev "$vd" 2>/dev/null)
+                        printf '%s\n' "$v6route" | grep -q '^default ' || { ifdown "$v6" >/dev/null 2>&1 || :; sleep 1; ifup "$v6" >/dev/null 2>&1 || :; }
+                    fi
+                    safe_remove "$RUN/f50_recover"
+                    note 'F50 IPv4 接口未获得有效地址或默认路由，已重新获取 DHCP'
+                    return 2
+                fi
+            fi
+        fi
     fi
-    note 'F50 IPv4 接口恢复失败，已等待下一轮重试'
+    # CDC-NCM devices can remain carrier-less after a DHCP retry. Re-authorize
+    # only a confirmed USB device, with a five-minute cooldown.
+    usb_device_like "$d" || { note 'F50 IPv4 接口恢复失败，已等待下一轮重试'; return 0; }
+    usb_path=$(readlink -f "/sys/class/net/$d/device" 2>/dev/null)
+    [ -n "$usb_path" ] || usb_path="/sys/class/net/$d/device"
+    authorized=''
+    while [ -n "$usb_path" ] && [ "$usb_path" != / ]; do
+        if [ -w "$usb_path/authorized" ]; then authorized="$usb_path/authorized"; break; fi
+        next_path=${usb_path%/*}; [ "$next_path" = "$usb_path" ] && break; usb_path=$next_path
+    done
+    [ -n "$authorized" ] || { note 'F50 IPv4 接口恢复失败，已等待下一轮重试'; return 0; }
+    printf '%s\n' "$((now+300))" | private_write "$RUN/f50_recover" || return 0
+    printf '0\n' >"$authorized" 2>/dev/null || return 0
+    sleep 2
+    printf '1\n' >"$authorized" 2>/dev/null || :
+    note 'F50 USB 网卡未恢复，已尝试重新授权设备'
     return 0
 }
 
@@ -217,17 +270,11 @@ device_rules_changed() {
 }
 
 fake_ip_policy_block() {
-    local fam=$1 active_f=$2 active_c=$3 ca=$4 network
+    local fam=$1 active_f=$2 network
     [ "$active_f" = 1 ] || return 0
     if [ "$fam" = 4 ]; then network='198.18.0.0/16'; else network='2001:2::/64'; fi
     printf "config policy 'cdw_fake%s'\n\toption last_resort 'unreachable'\n" "$fam"
     if quota_member_allowed f50; then printf "\tlist use_member 'c%s_f50'\n" "$fam"; fi
-    # Keep Fake-IP on F50 while it is healthy, then let mwan3 use the campus
-    # member as a fallback when F50 is offline or over quota.
-    if [ -n "$ca" ] && quota_member_allowed campus; then
-        printf "\tlist use_member 'cdw_fcamp%s'\n" "$fam"
-        printf "config member 'cdw_fcamp%s'\n\toption interface '%s'\n\toption metric '2'\n" "$fam" "$ca"
-    fi
     printf "config rule 'cdw_fake_r%s'\n\toption dest_ip '%s'\n\toption family 'ipv%s'\n\toption proto 'all'\n\toption use_policy 'cdw_fake%s'\n" "$fam" "$network" "$fam" "$fam"
 }
 
@@ -262,7 +309,7 @@ policy_block() {
         printf "config policy '%s'\n\toption last_resort 'unreachable'\n" "$target"
         for iface in $members; do printf "\tlist use_member '%s'\n" "$iface"; done
     else target=unreachable; fi
-    fake_ip_policy_block "$fam" "$active_f" "$active_c" "$ca"
+    fake_ip_policy_block "$fam" "$active_f"
     [ "$fam" = 4 ] && campus_exception_block 4 "$ca"
     device_policy_block "$fam"
     printf "config rule 'cdw_lan%s'\n\toption src_iface 'lan'\n\toption family 'ipv%s'\n\toption proto 'all'\n\toption use_policy '%s'\n" "$fam" "$fam" "$target"
@@ -275,7 +322,7 @@ render() {
     if wants "$m4" campus; then a4=1; fi
     if wants "$m4" f50; then b4=1; fi
     # A fixed-F50 policy still needs the campus interface present for the
-    # Portal/private-network exception and Fake-IP fallback.
+    # Portal/private-network exception.
     [ -n "$f4" ] && b4=1
     [ "$b4" = 1 ] && [ -n "$campus_allow_nets" ] && a4=1
     if wants "$m6" campus; then a6=1; fi

@@ -47,6 +47,20 @@ class FeatureContracts(FeatureContractsBase):
             self.assertIn(token, source)
         self.assertIn('peer-verified HTTPS exchange is the only recovery evidence', auth)
 
+    def test_quiet_hours_and_dual_stack_linkage_contract(self):
+        source = source_text()
+        for token in ('quiet_hours_active', 'campus_quiet_hours', 'quiet_days', 'quiet_start', 'quiet_end',
+                      'QUOTA_TIME_UNTRUSTED', 'quiet_active', 'safe_remove_all "$RUN/login" "$RUN/auth_time" "$RUN/retry" "$RUN/backoff"',
+                      'conntrack_flush_iface campus', 'dual_stack_link', 'mwan3 ifdown "$c6"', 'mwan3 ifup "$c6"'):
+            self.assertIn(token, source)
+
+    def test_rc14_backoff_and_fresh_cold_start_contract(self):
+        source = source_text()
+        for token in ('14:)', '14:30', '14:60', '14:120', '14:300', '14:600',
+                      '[ "$fresh" != 1 ]', '[ "$fresh" = 1 ]', 'reconcile_failures', 'reconcile_delay=5',
+                      'reconcile_delay=10', 'reconcile_delay=15'):
+            self.assertIn(token, source)
+
 
 class FeatureRuntime(FeatureRuntimeBase):
     def test_mwan3_generated_names_are_unique_and_short(self):

@@ -299,7 +299,9 @@ class WatchdogCharacterization(test_core.Core):
         self.change(mode4="campus")
         (self.t / "no-route").touch()
         self.cli("apply")
-        self.assertNotIn("ip daddr", (self.t / "nft").read_text())
+        guard = (self.t / "nft").read_text()
+        self.assertNotIn('oifname ""', guard)
+        self.assertIn("policy accept", guard)
 
         (self.t / "no-route").unlink()
         self.run_steady_monitor_once()

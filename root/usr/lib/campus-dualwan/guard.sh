@@ -127,7 +127,14 @@ guard_file() {
                 if [ "$family" = 4 ]; then
                     [ "$m" = campus ] && other=$fd4 || other=$cd4
                 else
-                    [ "$m" = campus ] && other=$(device "$f6") || other=$(device "$c6")
+                    if [ "$m" = campus ]; then
+                        other=$(device "$f6" 2>/dev/null)
+                        [ -n "$other" ] || other=$fd4
+                    else
+                        other=$(device "$c6" 2>/dev/null)
+                        [ -n "$other" ] || other=$cd4
+                    fi
+                    devname "$other" || continue
                 fi
                 if [ "$family" = 4 ]; then
                     for item in $(active_device_rule_items); do
@@ -138,16 +145,14 @@ guard_file() {
                             printf ' iifname "%s" oifname "%s" ip saddr %s counter accept\n' "$ld" "$other" "$ip"
                         fi
                     done
-                    gw=$(gateway4 "$other")
-                    if [ -n "$gw" ]; then
-                        if [ "$m" = campus ]; then
-                            printf ' iifname "%s" oifname "%s" ip daddr 198.18.0.0/16 counter accept\n' "$ld" "$other"
-                        else
-                            for net in $(printf '%s' "$campus_allow_nets" | tr ',' ' '); do
-                                private_cidr "$net" && printf ' iifname "%s" oifname "%s" ip daddr %s counter accept\n' "$ld" "$other" "$net"
-                            done
-                        fi
+                    if [ "$m" = campus ]; then
+                        printf ' iifname "%s" oifname "%s" ip daddr 198.18.0.0/16 counter accept\n' "$ld" "$other"
+                    else
+                        for net in $(printf '%s' "$campus_allow_nets" | tr ',' ' '); do
+                            private_cidr "$net" && printf ' iifname "%s" oifname "%s" ip daddr %s counter accept\n' "$ld" "$other" "$net"
+                        done
                     fi
+                    gw=$(gateway4 "$other")
                 else
                     if [ "$m" = campus ]; then
                         printf ' iifname "%s" oifname "%s" ip6 daddr 2001:2::/64 counter accept\n' "$ld" "$other"
@@ -159,10 +164,11 @@ guard_file() {
                 else printf ' iifname "%s" oifname "%s" meta nfproto %s counter drop\n' "$ld" "$other" "$nf"; fi;;
         esac
     done
+    printf ' }\n'
     if [ "$kind" = quarantine ] && devname "$fd4" && [ "$fd4" != "$ld" ]; then
         printf ' chain cdw_quarantine { type filter hook forward priority -4; policy accept; iifname "%s" oifname "%s" counter drop; }\n' "$ld" "$fd4"
     fi
-    printf ' }\n}\n'
+    printf '}\n'
 }
 
 identity_fault_mark() {
@@ -257,14 +263,19 @@ usb_device_like() {
 }
 
 try_rebind_f50() {
-    local newld=$1 newcd=$2 newfd=$3 oldld oldcd oldfd now retry line
+    local newld=$1 newcd=$2 newfd=$3 oldld oldcd oldfd state changed now retry line
     line=$(grep -E '^# (active|quarantine) ' "$RUN/guard" "$RUN/guard.live" 2>/dev/null | sed -n '1p')
     line=${line#*:}
     set -- $line
-    oldld=$3; oldcd=$4; oldfd=$5
+    state=$2; oldld=$3; oldcd=$4; oldfd=$5
     [ -n "$oldfd" ] && [ "$newld" = "$oldld" ] && [ "$newcd" = "$oldcd" ] || return 1
-    [ "$newfd" != "$oldfd" ] || return 1
-    if ! usb_device_like "$newfd" && [ "$newfd" != "$oldfd" ]; then return 1; fi
+    if [ "$newfd" = "$oldfd" ]; then
+        [ "$state" = quarantine ] || return 1
+        changed=0
+    else
+        changed=1
+    fi
+    usb_device_like "$newfd" || return 1
     now=$(cut -d. -f1 /proc/uptime); case "$now" in ''|*[!0-9]*) now=0;; esac
     retry=$(cat "$RUN/rebind_until" 2>/dev/null); case "$retry" in ''|*[!0-9]*) retry=0;; esac
     [ "$now" -ge "$retry" ] || return 1
@@ -274,7 +285,7 @@ try_rebind_f50() {
     # the active generation. A transient DHCP/zone query must not turn a valid
     # re-enumeration into a whole-house quarantine.
     if ! bind4 "$f4" f50 >/dev/null 2>&1; then
-        [ "$newfd" != "$newld" ] && [ "$newfd" != "$newcd" ] || return 1
+        [ "$changed" = 1 ] && [ "$newfd" != "$newld" ] && [ "$newfd" != "$newcd" ] || return 1
     fi
     guard_file active | private_write "$RUN/rebind.guard" && guard_set "$RUN/rebind.guard" || return 1
     safe_remove "$RUN/rebind.guard" || return 1

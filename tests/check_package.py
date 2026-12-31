@@ -18,6 +18,11 @@ MODULES = tuple(f"usr/lib/campus-dualwan/{name}.sh" for name in
                 ("common", "quota", "mwan3", "guard", "network", "probe"))
 
 
+def scan_text(path):
+    """Return whether a file should be inspected as text."""
+    return "__pycache__" not in path.parts and path.suffix not in {".pyc", ".pyo"}
+
+
 def package_versions():
     text = MAKEFILE.read_text()
     version = re.search(r"(?m)^PKG_VERSION:=([^\n]+)$", text)
@@ -39,11 +44,11 @@ def check(files, modes, conffiles, deps):
         assert b"\r" not in path.read_bytes(), module
     text_sources = [MAKEFILE, *((ROOT.parent / "scripts").rglob("*"))]
     for path in text_sources:
-        if path.is_file():
+        if path.is_file() and scan_text(path):
             assert b"\r" not in path.read_bytes(), f"CRLF is not allowed: {path.relative_to(ROOT.parent)}"
     for path, obj in expected.items():
         assert not obj.is_symlink(), path
-        if path.startswith(("etc/", "usr/", "www/", "scripts/")):
+        if path.startswith(("etc/", "usr/", "www/", "scripts/")) and scan_text(obj):
             assert b"\r" not in obj.read_bytes(), f"CRLF is not allowed: {path}"
         if path.startswith(("etc/init.d/", "usr/libexec/")):
             assert obj.stat().st_mode & 0o111, f"source not executable: {path}"
