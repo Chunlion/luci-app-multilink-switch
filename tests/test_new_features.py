@@ -116,6 +116,24 @@ quiet_hours_active
 
 
 class FeatureRuntime(FeatureRuntimeBase):
+    def test_status_replaces_only_stale_f50_recovery_warnings(self):
+        self.cli('apply')
+        tracker = self.t / 'mwrun/iface_state/f50'
+        detail = self.t / 'run/detail'
+        for warning in ('F50 IPv4 接口恢复失败，已等待下一轮重试', 'F50 USB 网卡未恢复，已尝试重新授权设备'):
+            with self.subTest(warning=warning):
+                detail.write_text(warning + '\n')
+                tracker.write_text('offline')
+                self.assertIn('detail=' + warning, self.cli('status').stdout)
+                tracker.write_text('online')
+                self.assertIn('detail=F50 已恢复，外网检测通过', self.cli('status').stdout)
+                (self.t / 'no-route').touch()
+                self.assertIn('detail=' + warning, self.cli('status').stdout)
+                (self.t / 'no-route').unlink()
+                self.assertEqual(detail.read_text(), warning + '\n')
+        detail.write_text('DNS 容灾片段未能随 F50 状态更新\n')
+        self.assertIn('detail=DNS 容灾片段未能随 F50 状态更新', self.cli('status').stdout)
+
     def test_mwan3_generated_names_are_unique_and_short(self):
         self.cli('apply')
         names = []

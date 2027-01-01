@@ -255,6 +255,12 @@ status_json() {
         fi
     fi
     campus=$(link_status "$c4" campus); f50=$(link_status "$f4" f50)
+    # A previous USB/DHCP retry can outlive the fault. Keep status read-only.
+    case "$detail" in
+        'F50 IPv4 接口恢复失败，已等待下一轮重试'|'F50 USB 网卡未恢复，已尝试重新授权设备')
+            [ "$f50" = '外网检测通过' ] && detail='F50 已恢复，外网检测通过'
+            ;;
+    esac
     updated=$(date '+%Y-%m-%d %H:%M:%S')
     . /usr/share/libubox/jshn.sh
     json_init; json_add_string v4 "$v4"; json_add_string v6 "$v6"; json_add_string auth "${a:-未检测}"
